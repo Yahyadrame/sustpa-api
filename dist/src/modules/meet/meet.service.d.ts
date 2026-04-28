@@ -1,0 +1,104 @@
+import { ConfigService } from '@nestjs/config';
+import { MailerService } from '@nestjs-modules/mailer';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as schema from '../../database/schemas/index';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
+import type { JwtPayload } from '../auth/strategies/jwt.strategy';
+import type { CreateSessionDto } from './dto/create-session.dto';
+import type { UpdateSessionDto } from './dto/update-session.dto';
+export declare class MeetService {
+    private readonly db;
+    private readonly config;
+    private readonly mailer;
+    private readonly notifService;
+    private readonly notifGateway;
+    constructor(db: NodePgDatabase<typeof schema>, config: ConfigService, mailer: MailerService, notifService: NotificationsService, notifGateway: NotificationsGateway);
+    private notifyUser;
+    createSession(actor: JwtPayload, dto: CreateSessionDto): Promise<{
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        title: string;
+        studentId: string;
+        supervisorId: string;
+        projectId: string;
+        agenda: string | null;
+        meetingLink: string;
+        scheduledAt: Date;
+        durationMin: number;
+        isConfirmed: boolean;
+        report: string | null;
+        archivedAt: Date | null;
+    }>;
+    findAllSessions(actor: JwtPayload): Promise<{
+        id: string;
+        projectId: string;
+        supervisorId: string;
+        studentId: string;
+        title: string;
+        agenda: string | null;
+        meetingLink: string;
+        scheduledAt: Date;
+        durationMin: number;
+        isConfirmed: boolean;
+        report: string | null;
+        archivedAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }[]>;
+    findSessionById(actor: JwtPayload, id: string): Promise<{
+        id: string;
+        projectId: string;
+        supervisorId: string;
+        studentId: string;
+        title: string;
+        agenda: string | null;
+        meetingLink: string;
+        scheduledAt: Date;
+        durationMin: number;
+        isConfirmed: boolean;
+        report: string | null;
+        archivedAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    confirmSession(actor: JwtPayload, id: string): Promise<{
+        message: string;
+    }>;
+    submitReport(actor: JwtPayload, id: string, report: string): Promise<{
+        id: string;
+        projectId: string;
+        supervisorId: string;
+        studentId: string;
+        title: string;
+        agenda: string | null;
+        meetingLink: string;
+        scheduledAt: Date;
+        durationMin: number;
+        isConfirmed: boolean;
+        report: string | null;
+        archivedAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    updateSession(actor: JwtPayload, id: string, dto: UpdateSessionDto): Promise<{
+        id: string;
+        projectId: string;
+        supervisorId: string;
+        studentId: string;
+        title: string;
+        agenda: string | null;
+        meetingLink: string;
+        scheduledAt: Date;
+        durationMin: number;
+        isConfirmed: boolean;
+        report: string | null;
+        archivedAt: Date | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    deleteSession(actor: JwtPayload, id: string): Promise<{
+        message: string;
+    }>;
+}

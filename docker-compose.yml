@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sustpa_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sustpa_user
+      POSTGRES_PASSWORD: sustpa_password
+      POSTGRES_DB: sustpa_db
+    ports:
+      - '5435:5432'
+    volumes:
+      - sustpa_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sustpa_user']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sustpa_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://sustpa_user:sustpa_password@postgres:5432/sustpa_db
+      PORT: 3002
+    ports:
+      - '3001:3002'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+      - /app/node_modules
+
+volumes:
+  sustpa_postgres_data:

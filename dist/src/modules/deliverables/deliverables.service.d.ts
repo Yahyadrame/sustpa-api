@@ -1,0 +1,126 @@
+import { ConfigService } from '@nestjs/config';
+import { MailerService } from '@nestjs-modules/mailer';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { Response as ExpressResponse } from 'express';
+import * as schema from '../../database/schemas/index';
+import { CloudinaryService } from './cloudinary.service';
+import { ProjectsService } from '../projects/projects.service';
+import type { JwtPayload } from '../auth/strategies/jwt.strategy';
+import type { UploadDeliverableDto } from './dto/upload-deliverable.dto';
+import type { ReviewDeliverableDto } from './dto/review-deliverable.dto';
+import type { AddCommentDto } from './dto/add-comment.dto';
+export declare class DeliverablesService {
+    private readonly db;
+    private readonly cloudinary;
+    private readonly config;
+    private readonly mailer;
+    private readonly projectsService;
+    constructor(db: NodePgDatabase<typeof schema>, cloudinary: CloudinaryService, config: ConfigService, mailer: MailerService, projectsService: ProjectsService);
+    private audit;
+    private getProjectAsSupervisor;
+    uploadDeliverable(actor: JwtPayload, dto: UploadDeliverableDto, file: Express.Multer.File): Promise<{
+        id: string;
+        createdAt: Date;
+        updatedAt: Date;
+        title: string;
+        status: "PENDING" | "APPROVED" | "REVISION_REQUESTED";
+        studentId: string;
+        projectId: string;
+        milestoneId: string;
+        version: number;
+        fileUrl: string;
+        filePublicId: string;
+        fileSize: number;
+        mimeType: string;
+    }>;
+    findAllDeliverables(actor: JwtPayload): Promise<{
+        id: string;
+        milestoneId: string;
+        projectId: string;
+        studentId: string;
+        title: string;
+        version: number;
+        fileUrl: string;
+        filePublicId: string;
+        fileSize: number;
+        mimeType: string;
+        status: "PENDING" | "APPROVED" | "REVISION_REQUESTED";
+        createdAt: Date;
+        updatedAt: Date;
+    }[]>;
+    findDeliverableById(actor: JwtPayload, id: string): Promise<{
+        signedUrl: string;
+        versions: {
+            id: string;
+            milestoneId: string;
+            projectId: string;
+            studentId: string;
+            title: string;
+            version: number;
+            fileUrl: string;
+            filePublicId: string;
+            fileSize: number;
+            mimeType: string;
+            status: "PENDING" | "APPROVED" | "REVISION_REQUESTED";
+            createdAt: Date;
+            updatedAt: Date;
+        }[];
+        reviews: {
+            id: string;
+            deliverableId: string;
+            reviewerId: string;
+            status: "PENDING" | "APPROVED" | "REVISION_REQUESTED" | null;
+            comment: string | null;
+            createdAt: Date;
+        }[];
+        id: string;
+        milestoneId: string;
+        projectId: string;
+        studentId: string;
+        title: string;
+        version: number;
+        fileUrl: string;
+        filePublicId: string;
+        fileSize: number;
+        mimeType: string;
+        status: "PENDING" | "APPROVED" | "REVISION_REQUESTED";
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    findVersionsByMilestone(actor: JwtPayload, projectId: string, milestoneId: string): Promise<{
+        id: string;
+        milestoneId: string;
+        projectId: string;
+        studentId: string;
+        title: string;
+        version: number;
+        fileUrl: string;
+        filePublicId: string;
+        fileSize: number;
+        mimeType: string;
+        status: "PENDING" | "APPROVED" | "REVISION_REQUESTED";
+        createdAt: Date;
+        updatedAt: Date;
+    }[]>;
+    reviewDeliverable(actor: JwtPayload, id: string, dto: ReviewDeliverableDto): Promise<{
+        message: string;
+    }>;
+    addComment(actor: JwtPayload, id: string, dto: AddCommentDto): Promise<{
+        id: string;
+        createdAt: Date;
+        status: "PENDING" | "APPROVED" | "REVISION_REQUESTED" | null;
+        deliverableId: string;
+        reviewerId: string;
+        comment: string | null;
+    }>;
+    getAuditLog(actor: JwtPayload, deliverableId: string): Promise<{
+        id: string;
+        actorId: string;
+        action: string;
+        entityType: string;
+        entityId: string;
+        metadata: string | null;
+        createdAt: Date;
+    }[]>;
+    streamFile(actor: JwtPayload, id: string, res: ExpressResponse): Promise<void>;
+}

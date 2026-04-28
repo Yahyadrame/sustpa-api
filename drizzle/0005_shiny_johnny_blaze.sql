@@ -1,0 +1,1 @@
+ALTER TABLE "milestones" ADD COLUMN "is_final" boolean DEFAULT false NOT NULL;
