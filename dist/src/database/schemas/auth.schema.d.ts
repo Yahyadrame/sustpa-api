@@ -530,6 +530,7 @@ export declare const usersRelations: import("drizzle-orm").Relations<"users", {
     refreshTokens: import("drizzle-orm").Many<"refresh_tokens">;
     passwordResets: import("drizzle-orm").Many<"password_resets">;
     emailVerificationCodes: import("drizzle-orm").Many<"email_verification_codes">;
+    profile: import("drizzle-orm").One<"student_profiles", true>;
 }>;
 export declare const refreshTokensRelations: import("drizzle-orm").Relations<"refresh_tokens", {
     user: import("drizzle-orm").One<"users", true>;

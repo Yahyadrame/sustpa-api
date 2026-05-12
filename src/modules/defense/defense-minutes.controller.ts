@@ -21,9 +21,9 @@ export class DefenseMinutesController {
   // ─── Générer le PV PDF pour une soutenance ────────────────────────────────
   // POST /defense/:id/minutes
   // Réservé au RESPONSIBLE et ADMIN
-  // Pré-requis : la soutenance doit avoir une note finale
+  // Génère un document PDF récapitulant les informations de la soutenance et le résultat final.
   @Post(':id/minutes')
-  @Roles('RESPONSIBLE', 'ADMIN')
+  @Roles('RESPONSIBLE', 'ADMIN', 'TEACHER')
   @HttpCode(HttpStatus.OK)
   generateMinutes(
     @CurrentUser() user: JwtPayload,

@@ -186,6 +186,40 @@ export class DeliverablesService {
     return deliverable;
   }
 
+  // Vérifie si un RESPONSIBLE est autorisé à accéder au projet
+  private async checkResponsibleAccess(
+    actorId: string,
+    projectId: string,
+  ): Promise<boolean> {
+    const [project] = await this.db
+      .select({ type: projects.type })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (!project) return false;
+
+    const [profile] = await this.db
+      .select({ responsibleLevel: schema.teacherProfiles.responsibleLevel })
+      .from(schema.teacherProfiles)
+      .where(eq(schema.teacherProfiles.userId, actorId))
+      .limit(1);
+
+    if (!profile?.responsibleLevel) return false;
+
+    // Utilisation des mappings définis dans ProjectService (via l'injection)
+    // Alternative : définir les mappings ici ou exporter depuis ProjectService
+    // Pour l'instant on utilise une logique simplifiée cohérente avec les types
+    const PROJECT_TYPE_TO_RESPONSIBLE: Record<string, string> = {
+      PFE: 'LICENCE',
+      MEMOIRE: 'MASTER',
+      THESE: 'DOCTORAL',
+    };
+
+    return (
+      profile.responsibleLevel === PROJECT_TYPE_TO_RESPONSIBLE[project.type]
+    );
+  }
+
   // ─── Lister ──────────────────────────────────────────────────
 
   async findAllDeliverables(actor: JwtPayload) {
@@ -198,14 +232,12 @@ export class DeliverablesService {
     }
 
     if (actor.role === 'TEACHER') {
-      // CORRECTION : tous les projets supervisés, pas seulement [0]
       const supervisedProjects = await this.db
         .select({ id: projects.id })
         .from(projects)
         .where(eq(projects.supervisorId, actor.sub));
 
       if (supervisedProjects.length === 0) return [];
-
       const projectIds = supervisedProjects.map((p) => p.id);
 
       return this.db
@@ -215,7 +247,44 @@ export class DeliverablesService {
         .orderBy(desc(deliverables.createdAt));
     }
 
-    // RESPONSIBLE et ADMIN : vue globale
+    if (actor.role === 'RESPONSIBLE') {
+      const [profile] = await this.db
+        .select({ responsibleLevel: schema.teacherProfiles.responsibleLevel })
+        .from(schema.teacherProfiles)
+        .where(eq(schema.teacherProfiles.userId, actor.sub))
+        .limit(1);
+
+      if (!profile?.responsibleLevel) return [];
+
+      const LEVEL_MAP: Record<string, string[]> = {
+        LICENCE: ['PFE'],
+        MASTER: ['MEMOIRE'],
+        DOCTORAL: ['THESE'],
+      };
+      // Cast to the expected literal type
+      const allowedTypes = (LEVEL_MAP[profile.responsibleLevel] || []) as (
+        | 'PFE'
+        | 'MEMOIRE'
+        | 'THESE'
+      )[];
+
+      // Récupérer les projets autorisés
+      const allowedProjects = await this.db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(inArray(projects.type, allowedTypes));
+
+      const projectIds = allowedProjects.map((p) => p.id);
+      if (projectIds.length === 0) return [];
+
+      return this.db
+        .select()
+        .from(deliverables)
+        .where(inArray(deliverables.projectId, projectIds))
+        .orderBy(desc(deliverables.createdAt));
+    }
+
+    // ADMIN : vue globale
     return this.db
       .select()
       .from(deliverables)
@@ -246,8 +315,16 @@ export class DeliverablesService {
       if (!project) throw new ForbiddenException('Accès refusé');
     }
 
-    // RESPONSIBLE vérifié aussi : soit encadrant, soit vue globale (RESPONSIBLE voit tout)
-    // On ne bloque pas RESPONSIBLE ici car il a une vue globale par design
+    if (actor.role === 'RESPONSIBLE') {
+      const isAuthorized = await this.checkResponsibleAccess(
+        actor.sub,
+        deliverable.projectId,
+      );
+      if (!isAuthorized)
+        throw new ForbiddenException(
+          'Accès refusé : projet hors de votre domaine',
+        );
+    }
 
     const versions = await this.db
       .select()
@@ -268,7 +345,6 @@ export class DeliverablesService {
 
     return {
       ...deliverable,
-      // URL de stream NestJS — jamais l'URL Cloudinary directe
       signedUrl: `/api/v1/deliverables/${id}/stream`,
       versions,
       reviews,
@@ -465,17 +541,16 @@ export class DeliverablesService {
       if (!project) throw new ForbiddenException('Accès refusé');
     }
 
-    // CORRECTION : RESPONSIBLE encadrant — vérifier supervisorId
-    // RESPONSIBLE non-encadrant voit tout (vue globale chef de département)
+    // CORRECTION : RESPONSIBLE vérifié selon le périmètre du projet
     if (actor.role === 'RESPONSIBLE') {
-      const project = await this.getProjectAsSupervisor(
-        deliverable.projectId,
+      const isAuthorized = await this.checkResponsibleAccess(
         actor.sub,
+        deliverable.projectId,
       );
-      // Si pas encadrant de ce projet, on vérifie qu'il a bien le rôle global
-      // En tant que RESPONSIBLE il a accès à tous les livrables (vue globale)
-      // On laisse passer — la restriction est déjà couverte par le guard JWT
-      void project;
+      if (!isAuthorized)
+        throw new ForbiddenException(
+          'Accès refusé : projet hors de votre domaine',
+        );
     }
 
     // JURY_MEMBER : accès libre en lecture (consultation dossier soutenance)

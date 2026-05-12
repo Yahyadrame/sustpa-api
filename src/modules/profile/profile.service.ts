@@ -51,7 +51,7 @@ export class ProfileService {
         .from(studentProfiles)
         .where(eq(studentProfiles.userId, actor.sub))
         .limit(1);
-      if (sp) profile = sp as unknown as Record<string, unknown>;
+      if (sp) profile = sp;
     }
 
     if (['TEACHER', 'RESPONSIBLE', 'JURY_MEMBER'].includes(actor.role)) {
@@ -60,7 +60,7 @@ export class ProfileService {
         .from(teacherProfiles)
         .where(eq(teacherProfiles.userId, actor.sub))
         .limit(1);
-      if (tp) profile = tp as unknown as Record<string, unknown>;
+      if (tp) profile = tp;
     }
 
     return { ...safeUser, profile };
@@ -91,7 +91,7 @@ export class ProfileService {
       if (Object.keys(studentFields).length > 0) {
         await this.db
           .update(studentProfiles)
-          .set(studentFields as Partial<typeof studentProfiles.$inferInsert>)
+          .set(studentFields)
           .where(eq(studentProfiles.userId, actor.sub));
       }
     }
@@ -111,7 +111,7 @@ export class ProfileService {
       if (Object.keys(teacherFields).length > 0) {
         await this.db
           .update(teacherProfiles)
-          .set(teacherFields as Partial<typeof teacherProfiles.$inferInsert>)
+          .set(teacherFields)
           .where(eq(teacherProfiles.userId, actor.sub));
       }
     }

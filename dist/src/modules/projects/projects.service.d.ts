@@ -18,6 +18,7 @@ export declare class ProjectsService {
     constructor(db: NodePgDatabase<typeof schema>);
     private audit;
     private assertResponsibleScope;
+    private getProjectType;
     private getResponsibleAllowedTypes;
     private currentAcademicYear;
     createProject(actor: JwtPayload, dto: CreateProjectDto): Promise<{
@@ -188,6 +189,9 @@ export declare class ProjectsService {
         createdAt: Date;
         updatedAt: Date;
     }[]>;
+    deleteSubject(actor: JwtPayload, subjectId: string): Promise<{
+        message: string;
+    }>;
     findPendingSubjects(actor: JwtPayload): Promise<{
         subject: {
             id: string;

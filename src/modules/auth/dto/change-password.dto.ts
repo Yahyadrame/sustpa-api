@@ -18,6 +18,7 @@ export const ChangePasswordSchema = z.object({
       /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])/,
       'Doit contenir majuscule, minuscule, chiffre et caractère spécial',
     ),
+  otpCode: z.string().length(6, 'Le code doit contenir 6 chiffres'),
 });
 
 export type VerifyOtpDto = z.infer<typeof VerifyOtpSchema>;

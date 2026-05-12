@@ -20,12 +20,13 @@ import { NotificationsGateway } from '../notifications/notifications.gateway';
 
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import type { CreateDefenseDto } from './dto/create-defense.dto';
+import { UpdateDefenseDto } from './dto/update-defense.dto';
 import type { GradeDefenseDto } from './dto/grade-defense.dto';
 import type { AssignJuryDto } from './dto/assign-jury.dto';
 
 type JuryRole = 'PRESIDENT' | 'RAPPORTEUR' | 'EXAMINATEUR' | 'ENCADRANT';
 
-const MAX_JURY_MEMBERS = 6;
+const MAX_JURY_MEMBERS = 8;
 
 @Injectable()
 export class DefenseService {
@@ -82,8 +83,6 @@ export class DefenseService {
 
     if (!project) throw new NotFoundException('Projet introuvable');
 
-    // CORRECTION : seul le statut SOUMIS est accepté (conforme CDC)
-    // EN_COURS = livrable final pas encore approuvé → soutenance prématurée
     if (project.status !== 'SOUMIS') {
       throw new BadRequestException(
         'Le projet doit être en statut SOUMIS pour être soutenu (livrable final approuvé requis)',
@@ -194,43 +193,62 @@ export class DefenseService {
   // ═══════════════════════════════════════════════════════════════════════════
 
   async findAllDefenses(actor: JwtPayload) {
+    const defensesList = await this.db
+      .select({
+        defense: defenses,
+        project: {
+          id: projects.id,
+          title: projects.title,
+          type: projects.type,
+        },
+      })
+      .from(defenses)
+      .leftJoin(projects, eq(defenses.projectId, projects.id))
+      .orderBy(desc(defenses.scheduledAt));
+
+    const results = await Promise.all(
+      defensesList.map(async (row) => {
+        const jury = await this.db
+          .select({
+            id: juryMembers.id,
+            teacherId: juryMembers.teacherId,
+            juryRole: juryMembers.juryRole,
+          })
+          .from(juryMembers)
+          .where(eq(juryMembers.defenseId, row.defense.id));
+
+        return {
+          ...row.defense,
+          project: row.project,
+          jury,
+        };
+      }),
+    );
+
+    // Apply filtering logic that was previously handled by the dynamic query builder
+    let filteredResults = results;
     if (actor.role === 'STUDENT') {
+      // Need student projects first to filter
       const studentProjects = await this.db
         .select({ id: projects.id })
         .from(projects)
         .where(eq(projects.studentId, actor.sub));
-
-      if (studentProjects.length === 0) return [];
-
-      // CORRECTION : inArray sur TOUS les projets de l'étudiant
       const projectIds = studentProjects.map((p) => p.id);
-
-      return this.db
-        .select()
-        .from(defenses)
-        .where(inArray(defenses.projectId, projectIds))
-        .orderBy(desc(defenses.scheduledAt));
-    }
-
-    if (actor.role === 'JURY_MEMBER') {
+      filteredResults = filteredResults.filter((r) =>
+        projectIds.includes(r.projectId),
+      );
+    } else if (actor.role === 'JURY_MEMBER') {
       const juries = await this.db
         .select({ defenseId: juryMembers.defenseId })
         .from(juryMembers)
         .where(eq(juryMembers.teacherId, actor.sub));
-
-      if (juries.length === 0) return [];
-
-      // CORRECTION : inArray sur TOUTES les soutenances du jury member
       const defenseIds = juries.map((j) => j.defenseId);
-
-      return this.db
-        .select()
-        .from(defenses)
-        .where(inArray(defenses.id, defenseIds))
-        .orderBy(desc(defenses.scheduledAt));
+      filteredResults = filteredResults.filter((r) =>
+        defenseIds.includes(r.id),
+      );
     }
 
-    return this.db.select().from(defenses).orderBy(desc(defenses.scheduledAt));
+    return filteredResults;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -269,11 +287,138 @@ export class DefenseService {
       .where(eq(projects.id, defense.projectId))
       .limit(1);
 
-    return { ...defense, jury, project };
+    const canManagePV = this.calculatePvPermissions(actor, project, jury);
+
+    return { ...defense, jury, project, canManagePV };
+  }
+
+  private calculatePvPermissions(
+    actor: JwtPayload,
+    project: any,
+    jury: any[],
+  ): boolean {
+    console.log('[AuthDebug] Actor:', actor.sub, actor.role);
+    console.log('[AuthDebug] Jury:', JSON.stringify(jury));
+    console.log('[AuthDebug] Project Supervisor:', project?.supervisorId);
+
+    if (actor.role === 'ADMIN') return true;
+
+    // President of the jury has access
+    const isPresident = jury.some(
+      (j) => j.teacherId === actor.sub && j.juryRole === 'PRESIDENT',
+    );
+    console.log('[AuthDebug] Is President:', isPresident);
+
+    if (isPresident) return true;
+
+    // Responsible of the project has access
+    if (actor.role === 'RESPONSIBLE') {
+      const isSupervisor = actor.sub === project?.supervisorId;
+      console.log('[AuthDebug] Is Supervisor:', isSupervisor);
+      return isSupervisor;
+    }
+
+    return false;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // AFFECTER LE JURY
+  // MODIFIER LA PLANIFICATION
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async updateDefense(
+    actor: JwtPayload,
+    defenseId: string,
+    dto: UpdateDefenseDto,
+  ) {
+    if (!['RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
+      throw new ForbiddenException(
+        'Seul le responsable peut modifier la planification',
+      );
+    }
+
+    const [defense] = await this.db
+      .select()
+      .from(defenses)
+      .where(eq(defenses.id, defenseId))
+      .limit(1);
+
+    if (!defense) throw new NotFoundException('Soutenance introuvable');
+
+    const updateData: any = { updatedAt: new Date() };
+    if (dto.scheduledAt) updateData.scheduledAt = new Date(dto.scheduledAt);
+    if (dto.room) updateData.room = dto.room;
+
+    const [updated] = await this.db
+      .update(defenses)
+      .set(updateData)
+      .where(eq(defenses.id, defenseId))
+      .returning();
+
+    const [project] = await this.db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, defense.projectId))
+      .limit(1);
+
+    if (project) {
+      const dateFormatted = new Date(updated.scheduledAt!).toLocaleDateString(
+        'fr-FR',
+        { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
+      );
+      const timeFormatted = new Date(updated.scheduledAt!).toLocaleTimeString(
+        'fr-FR',
+        { hour: '2-digit', minute: '2-digit' },
+      );
+      const msg = `La soutenance du projet "${project.title}" a été reprogrammée : ${dateFormatted} à ${timeFormatted} en salle ${updated.room}`;
+
+      await this.notifyUser(
+        project.studentId,
+        'Soutenance reprogrammée',
+        msg,
+        defenseId,
+      );
+
+      const [student] = await this.db
+        .select()
+        .from(users)
+        .where(eq(users.id, project.studentId))
+        .limit(1);
+      if (student) {
+        await this.mailer.sendMail({
+          to: student.email,
+          subject: `SUSTPA — Soutenance reprogrammée : ${project.title}`,
+          html: `<p>Bonjour ${student.firstName},</p><p>Votre soutenance a été reprogrammée.</p><p><strong>Nouvelle planification :</strong><br/>${dateFormatted} à ${timeFormatted}<br/>Salle : ${updated.room}</p>`,
+        });
+      }
+
+      if (project.supervisorId) {
+        await this.notifyUser(
+          project.supervisorId,
+          'Soutenance reprogrammée',
+          msg,
+          defenseId,
+        );
+
+        const [supervisor] = await this.db
+          .select()
+          .from(users)
+          .where(eq(users.id, project.supervisorId))
+          .limit(1);
+        if (supervisor) {
+          await this.mailer.sendMail({
+            to: supervisor.email,
+            subject: `SUSTPA — Soutenance reprogrammée : ${project.title}`,
+            html: `<p>Bonjour ${supervisor.firstName},</p><p>La soutenance du projet dont vous êtes encadrant a été reprogrammée.</p><p><strong>Nouvelle planification :</strong><br/>${dateFormatted} à ${timeFormatted}<br/>Salle : ${updated.room}</p>`,
+          });
+        }
+      }
+    }
+
+    return updated;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ASSIGNER LE JURY
   // ═══════════════════════════════════════════════════════════════════════════
 
   async assignJury(actor: JwtPayload, defenseId: string, dto: AssignJuryDto) {
@@ -301,7 +446,6 @@ export class DefenseService {
 
     if (!project) throw new NotFoundException('Projet lié introuvable');
 
-    // L'encadrant est déjà dans le jury — le bloquer dans le DTO
     if (project.supervisorId) {
       const supervisorInDto = dto.members.find(
         (m) => m.teacherId === project.supervisorId,
@@ -345,12 +489,12 @@ export class DefenseService {
       }
     }
 
-    // Insérer les nouveaux membres + notification + email (CDC section 4.4)
+    // Insérer les nouveaux membres + notification + email
     for (const member of dto.members) {
       await this.db.insert(juryMembers).values({
         defenseId,
         teacherId: member.teacherId,
-        juryRole: member.juryRole as JuryRole,
+        juryRole: member.juryRole,
       });
 
       const roleLabel =
@@ -367,7 +511,6 @@ export class DefenseService {
         defenseId,
       );
 
-      // CORRECTION : email à chaque membre du jury (manquait complètement)
       const [teacher] = await this.db
         .select()
         .from(users)
@@ -409,7 +552,9 @@ export class DefenseService {
     defenseId: string,
     dto: GradeDefenseDto,
   ) {
-    if (!['JURY_MEMBER', 'RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
+    if (
+      !['TEACHER', 'JURY_MEMBER', 'RESPONSIBLE', 'ADMIN'].includes(actor.role)
+    ) {
       throw new ForbiddenException('Rôle insuffisant');
     }
 
@@ -421,118 +566,63 @@ export class DefenseService {
 
     if (!defense) throw new NotFoundException('Soutenance introuvable');
 
-    // ─── JURY_MEMBER : note individuelle ────────────────────────────────────
-    if (actor.role === 'JURY_MEMBER') {
-      const [juryEntry] = await this.db
-        .select()
-        .from(juryMembers)
-        .where(
-          and(
-            eq(juryMembers.defenseId, defenseId),
-            eq(juryMembers.teacherId, actor.sub),
-          ),
-        )
-        .limit(1);
-
-      if (!juryEntry) {
-        throw new ForbiddenException(
-          "Vous n'êtes pas membre du jury de cette soutenance",
-        );
-      }
-
-      await this.db
-        .update(juryMembers)
-        .set({ grade: dto.grade, comment: dto.comment })
-        .where(
-          and(
-            eq(juryMembers.defenseId, defenseId),
-            eq(juryMembers.teacherId, actor.sub),
-          ),
-        );
-
-      // CORRECTION : récupérer tous les membres puis filtrer les noteurs
-      // L'ENCADRANT est exclu du calcul — il est membre mais ne vote pas
-      const allMembers = await this.db
-        .select({ grade: juryMembers.grade, juryRole: juryMembers.juryRole })
-        .from(juryMembers)
-        .where(eq(juryMembers.defenseId, defenseId));
-
-      const votingMembers = allMembers.filter(
-        (m) => m.juryRole !== 'ENCADRANT',
-      );
-      const allGraded =
-        votingMembers.length > 0 &&
-        votingMembers.every((m) => m.grade !== null);
-
-      if (allGraded) {
-        const avg =
-          votingMembers.reduce((sum, m) => sum + (m.grade ?? 0), 0) /
-          votingMembers.length;
-        const finalGrade = Math.round(avg * 100) / 100;
-
-        await this.db
-          .update(defenses)
-          .set({ finalGrade, updatedAt: new Date() })
-          .where(eq(defenses.id, defenseId));
-
-        // CORRECTION : récupérer le projet une seule fois pour update + notif
-        const [project] = await this.db
+    if (
+      actor.role === 'TEACHER' ||
+      actor.role === 'JURY_MEMBER' ||
+      actor.role === 'ADMIN'
+    ) {
+      if (actor.role === 'TEACHER' || actor.role === 'JURY_MEMBER') {
+        const [juryEntry] = await this.db
           .select()
-          .from(projects)
-          .where(eq(projects.id, defense.projectId))
+          .from(juryMembers)
+          .where(
+            and(
+              eq(juryMembers.defenseId, defenseId),
+              eq(juryMembers.teacherId, actor.sub),
+            ),
+          )
           .limit(1);
 
-        if (project) {
-          await this.db
-            .update(projects)
-            .set({ status: 'SOUTENU', updatedAt: new Date() })
-            .where(eq(projects.id, defense.projectId));
-
-          await this.notifyUser(
-            project.studentId,
-            'Note de soutenance disponible',
-            `Tous les membres du jury ont noté. Votre note finale calculée est : ${finalGrade}/20`,
-            defenseId,
-            'VALIDATION',
+        if (!juryEntry || juryEntry.juryRole !== 'PRESIDENT') {
+          throw new ForbiddenException(
+            'Seul le président du jury peut saisir la note finale',
           );
         }
       }
 
-      return { message: 'Note individuelle enregistrée' };
-    }
-
-    // ─── RESPONSIBLE / ADMIN : note finale manuelle ─────────────────────────
-    await this.db
-      .update(defenses)
-      .set({
-        finalGrade: dto.grade,
-        remarks: dto.remarks,
-        updatedAt: new Date(),
-      })
-      .where(eq(defenses.id, defenseId));
-
-    // CORRECTION : récupérer le projet une seule fois
-    const [project] = await this.db
-      .select()
-      .from(projects)
-      .where(eq(projects.id, defense.projectId))
-      .limit(1);
-
-    if (project) {
       await this.db
-        .update(projects)
-        .set({ status: 'SOUTENU', updatedAt: new Date() })
-        .where(eq(projects.id, defense.projectId));
+        .update(defenses)
+        .set({
+          finalGrade: dto.grade,
+          remarks: dto.grade !== undefined ? dto.remarks : undefined,
+          updatedAt: new Date(),
+        })
+        .where(eq(defenses.id, defenseId));
 
-      await this.notifyUser(
-        project.studentId,
-        'Note de soutenance disponible',
-        `Votre note finale officielle est : ${dto.grade}/20`,
-        defenseId,
-        'VALIDATION',
-      );
+      const [project] = await this.db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, defense.projectId))
+        .limit(1);
+
+      if (project) {
+        await this.db
+          .update(projects)
+          .set({ status: 'SOUTENU', updatedAt: new Date() })
+          .where(eq(projects.id, defense.projectId));
+
+        await this.notifyUser(
+          project.studentId,
+          'Note de soutenance disponible',
+          `Votre note finale officielle est : ${dto.grade}/20`,
+          defenseId,
+          'VALIDATION',
+        );
+      }
+
+      return { message: 'Note finale enregistrée' };
     }
 
-    return { message: 'Note enregistrée' };
+    throw new ForbiddenException('Rôle insuffisant');
   }
-}
+} // ← accolade fermante de la classe DefenseService

@@ -5,20 +5,13 @@ import {
   Injectable,
   NotFoundException,
   StreamableFile,
+  Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { eq } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { v2 as cloudinary } from 'cloudinary';
-// Import dynamique de pdfmake pour éviter les problèmes de types
-let PdfPrinterModule: unknown;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  PdfPrinterModule = require('pdfmake');
-} catch {
-  throw new Error('pdfmake is required but not installed');
-}
-import type { TDocumentDefinitions, TableCell } from 'pdfmake/interfaces';
+import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { Readable } from 'stream';
 import * as https from 'https';
 import * as http from 'http';
@@ -28,35 +21,21 @@ import * as schema from '../../database/schemas/index';
 import { defenses, juryMembers } from '../../database/schemas/jury.schema';
 import { projects } from '../../database/schemas/projects.schema';
 import { users } from '../../database/schemas/auth.schema';
-
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 
-// Polices pdfmake (Roboto inclus dans le package)
-const pdfMakeFontsPath = require.resolve('pdfmake/build/vfs_fonts');
-const fonts = {
-  Roboto: {
-    normal: pdfMakeFontsPath,
-    bold: pdfMakeFontsPath,
-    italics: pdfMakeFontsPath,
-    bolditalics: pdfMakeFontsPath,
-  },
-};
-
-const JURY_ROLE_LABEL: Record<string, string> = {
-  PRESIDENT: 'Président',
-  RAPPORTEUR: 'Rapporteur',
-  EXAMINATEUR: 'Examinateur',
-  ENCADRANT: 'Encadrant',
-};
+const PdfPrinter = require('pdfmake/js/Printer').default;
+const virtualFs = require('pdfmake/js/virtual-fs').default;
+const URLResolver = require('pdfmake/js/URLResolver').default;
 
 @Injectable()
 export class DefenseMinutesService {
+  private readonly logger = new Logger(DefenseMinutesService.name);
+
   constructor(
     @Inject(DRIZZLE_TOKEN)
     private readonly db: NodePgDatabase<typeof schema>,
     private readonly config: ConfigService,
   ) {
-    // Configurer Cloudinary
     cloudinary.config({
       cloud_name: this.config.get('CLOUDINARY_CLOUD_NAME'),
       api_key: this.config.get('CLOUDINARY_API_KEY'),
@@ -64,22 +43,72 @@ export class DefenseMinutesService {
     });
   }
 
-  // ─── Générer le PV PDF et l'uploader sur Cloudinary ──────────────────────
-  async generateMinutes(actor: JwtPayload, defenseId: string): Promise<void> {
-    if (!['RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
-      throw new ForbiddenException(
-        'Seul le Responsable peut générer le procès-verbal',
-      );
-    }
+  // Vérifie si un RESPONSIBLE est autorisé à accéder au projet
+  private async checkResponsibleAccess(
+    actorId: string,
+    projectId: string,
+  ): Promise<boolean> {
+    const [project] = await this.db
+      .select({ type: projects.type })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (!project) return false;
 
-    // Charger la soutenance avec ses relations
+    const [profile] = await this.db
+      .select({ responsibleLevel: schema.teacherProfiles.responsibleLevel })
+      .from(schema.teacherProfiles)
+      .where(eq(schema.teacherProfiles.userId, actorId))
+      .limit(1);
+
+    if (!profile?.responsibleLevel) return false;
+
+    const PROJECT_TYPE_TO_RESPONSIBLE: Record<string, string> = {
+      PFE: 'LICENCE',
+      MEMOIRE: 'MASTER',
+      THESE: 'DOCTORAL',
+    };
+
+    return (
+      profile.responsibleLevel === PROJECT_TYPE_TO_RESPONSIBLE[project.type]
+    );
+  }
+
+  async generateMinutes(actor: JwtPayload, defenseId: string): Promise<void> {
     const [defense] = await this.db
       .select()
       .from(defenses)
       .where(eq(defenses.id, defenseId))
       .limit(1);
-
     if (!defense) throw new NotFoundException('Soutenance introuvable');
+
+    const juryMembersList = await this.db
+      .select()
+      .from(juryMembers)
+      .where(eq(juryMembers.defenseId, defenseId));
+
+    const isPresident = juryMembersList.some(
+      (j) => j.teacherId === actor.sub && j.juryRole === 'PRESIDENT',
+    );
+
+    const isAuthorizedRole = ['RESPONSIBLE', 'ADMIN'].includes(actor.role);
+
+    if (!isAuthorizedRole && !isPresident) {
+      throw new ForbiddenException(
+        "Vous n'êtes pas autorisé à générer le procès-verbal",
+      );
+    }
+
+    if (actor.role === 'RESPONSIBLE') {
+      const isAuthorized = await this.checkResponsibleAccess(
+        actor.sub,
+        defense.projectId,
+      );
+      if (!isAuthorized)
+        throw new ForbiddenException(
+          'Accès refusé : soutenance hors de votre domaine',
+        );
+    }
 
     if (defense.finalGrade === null) {
       throw new BadRequestException(
@@ -87,7 +116,6 @@ export class DefenseMinutesService {
       );
     }
 
-    // Charger le projet et l'étudiant
     const [project] = await this.db
       .select({
         id: projects.id,
@@ -103,16 +131,11 @@ export class DefenseMinutesService {
     if (!project) throw new NotFoundException('Projet introuvable');
 
     const [student] = await this.db
-      .select({
-        firstName: users.firstName,
-        lastName: users.lastName,
-        email: users.email,
-      })
+      .select({ firstName: users.firstName, lastName: users.lastName })
       .from(users)
       .where(eq(users.id, project.studentId))
       .limit(1);
 
-    // Charger les membres du jury
     const juryList = await this.db
       .select({
         juryRole: juryMembers.juryRole,
@@ -125,23 +148,6 @@ export class DefenseMinutesService {
       .leftJoin(users, eq(juryMembers.teacherId, users.id))
       .where(eq(juryMembers.defenseId, defenseId));
 
-    // ─── Construction du document PDF ──────────────────────────────────────
-    const dateStr = defense.scheduledAt
-      ? new Date(defense.scheduledAt).toLocaleDateString('fr-FR', {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric',
-        })
-      : '—';
-
-    const timeStr = defense.scheduledAt
-      ? new Date(defense.scheduledAt).toLocaleTimeString('fr-FR', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      : '—';
-
     const mentionLabel = (() => {
       const g = defense.finalGrade ?? 0;
       if (g >= 16) return 'Très Bien';
@@ -153,313 +159,93 @@ export class DefenseMinutesService {
 
     const docDefinition: TDocumentDefinitions = {
       pageSize: 'A4',
-      pageMargins: [60, 60, 60, 60],
-      defaultStyle: { font: 'Roboto', fontSize: 11, lineHeight: 1.4 },
+      pageMargins: [40, 60, 40, 60],
       content: [
-        // En-tête
-        {
-          text: 'UNIVERSITÉ — DÉPARTEMENT INFORMATIQUE',
-          style: 'header',
-          alignment: 'center',
-        },
-        {
-          text: 'PROCÈS-VERBAL DE SOUTENANCE',
-          style: 'title',
-          alignment: 'center',
-          margin: [0, 8, 0, 4],
-        },
-        {
-          canvas: [
-            {
-              type: 'line',
-              x1: 0,
-              y1: 0,
-              x2: 475,
-              y2: 0,
-              lineWidth: 1.5,
-              lineColor: '#2563eb',
-            },
-          ],
-          margin: [0, 0, 0, 16],
-        },
-
-        // Informations projet
-        { text: 'INFORMATIONS DU PROJET', style: 'sectionTitle' },
+        { text: 'UNIVERSITÉ SUSTPA', style: 'header', alignment: 'center' },
+        { text: 'DÉPARTEMENT D\'INFORMATIQUE', style: 'subheader', alignment: 'center' },
+        { text: '\n\nPROCÈS-VERBAL DE SOUTENANCE DE FIN DE CYCLE', style: 'title' },
         {
           table: {
-            widths: [140, '*'],
+            widths: ['*', '*'],
             body: [
               [
-                { text: 'Titre du projet', style: 'cellLabel' },
-                { text: project.title, style: 'cellValue' },
+                { text: 'Informations Candidat', style: 'section', colSpan: 2 },
+                {}
               ],
-              [
-                { text: 'Type', style: 'cellLabel' },
-                { text: project.type, style: 'cellValue' },
-              ],
-              [
-                { text: 'Année académique', style: 'cellLabel' },
-                { text: project.academicYear, style: 'cellValue' },
-              ],
-              [
-                { text: 'Étudiant', style: 'cellLabel' },
-                {
-                  text: student
-                    ? `${student.firstName} ${student.lastName}`
-                    : '—',
-                  style: 'cellValue',
-                },
-              ],
-            ],
+              ['Matricule', project.studentId],
+              ['Étudiant', `${student?.firstName ?? ''} ${student?.lastName ?? ''}`],
+              ['Projet', project.title],
+              ['Année Académique', project.academicYear],
+            ]
           },
           layout: 'lightHorizontalLines',
-          margin: [0, 4, 0, 16],
+          margin: [0, 20, 0, 20]
         },
-
-        // Informations soutenance
-        { text: 'INFORMATIONS DE LA SOUTENANCE', style: 'sectionTitle' },
+        { text: 'Composition du Jury', style: 'section' },
+        {
+          ul: juryList.map(
+            (j) => `${j.juryRole}: ${j.firstName} ${j.lastName}`
+          ),
+          margin: [0, 5, 0, 15]
+        },
+        { text: 'Délibération', style: 'section' },
+        {
+          text: `Après délibération, le jury attribue la note de ${defense.finalGrade}/20, soit la mention "${mentionLabel}".`,
+          margin: [0, 5, 0, 20]
+        },
+        { text: 'Signatures', style: 'section' },
         {
           table: {
-            widths: [140, '*'],
+            widths: ['*', '*'],
             body: [
-              [
-                { text: 'Date', style: 'cellLabel' },
-                { text: dateStr, style: 'cellValue' },
-              ],
-              [
-                { text: 'Heure', style: 'cellLabel' },
-                { text: timeStr, style: 'cellValue' },
-              ],
-              [
-                { text: 'Salle', style: 'cellLabel' },
-                { text: defense.room ?? '—', style: 'cellValue' },
-              ],
-            ],
+              ['Président du Jury', 'Encadrant'],
+              ['\n\n\n', '\n\n\n']
+            ]
           },
-          layout: 'lightHorizontalLines',
-          margin: [0, 4, 0, 16],
-        },
-
-        // Composition du jury
-        { text: 'COMPOSITION DU JURY', style: 'sectionTitle' },
-        {
-          table: {
-            widths: ['*', 100, 60, 80],
-            headerRows: 1,
-            body: [
-              [
-                { text: 'Nom', style: 'tableHeader' },
-                { text: 'Rôle', style: 'tableHeader' },
-                { text: 'Note', style: 'tableHeader' },
-                { text: 'Commentaire', style: 'tableHeader' },
-              ],
-              ...(() => {
-                const rows: any[][] = [];
-                for (const j of juryList) {
-                  rows.push([
-                    {
-                      text: j.firstName
-                        ? `${j.firstName} ${j.lastName ?? ''}`
-                        : '—',
-                      style: 'cellValue',
-                    },
-                    {
-                      text:
-                        JURY_ROLE_LABEL[j.juryRole ?? ''] ?? j.juryRole ?? '—',
-                      style: 'cellValue',
-                    },
-                    {
-                      text:
-                        j.juryRole === 'ENCADRANT'
-                          ? 'N/A'
-                          : j.grade !== null
-                            ? `${j.grade}/20`
-                            : '—',
-                      style: 'cellValue',
-                      alignment: 'center',
-                    },
-                    {
-                      text: j.comment ?? '—',
-                      style: 'cellValue',
-                      fontSize: 9,
-                    },
-                  ]);
-                }
-                return rows;
-              })(),
-            ] as TableCell[][],
-          },
-          layout: 'lightHorizontalLines',
-          margin: [0, 4, 0, 16],
-        },
-
-        // Résultat final
-        { text: 'RÉSULTAT FINAL', style: 'sectionTitle' },
-        {
-          table: {
-            widths: [140, '*'],
-            body: [
-              [
-                { text: 'Note finale', style: 'cellLabel' },
-                {
-                  text: `${defense.finalGrade}/20 — ${mentionLabel}`,
-                  style: 'cellValueBold',
-                },
-              ],
-              ...(defense.remarks
-                ? [
-                    [
-                      { text: 'Remarques officielles', style: 'cellLabel' },
-                      { text: defense.remarks, style: 'cellValue' },
-                    ],
-                  ]
-                : []),
-            ],
-          },
-          layout: 'lightHorizontalLines',
-          margin: [0, 4, 0, 24],
-        },
-
-        // Signatures
-        { text: 'SIGNATURES', style: 'sectionTitle' },
-        {
-          columns: [
-            {
-              width: '*',
-              stack: [
-                {
-                  text: 'Président du jury',
-                  style: 'signatureLabel',
-                  alignment: 'center',
-                },
-                {
-                  canvas: [
-                    {
-                      type: 'line',
-                      x1: 20,
-                      y1: 40,
-                      x2: 140,
-                      y2: 40,
-                      lineWidth: 0.5,
-                      lineColor: '#94a3b8',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              width: '*',
-              stack: [
-                {
-                  text: 'Responsable de filière',
-                  style: 'signatureLabel',
-                  alignment: 'center',
-                },
-                {
-                  canvas: [
-                    {
-                      type: 'line',
-                      x1: 20,
-                      y1: 40,
-                      x2: 140,
-                      y2: 40,
-                      lineWidth: 0.5,
-                      lineColor: '#94a3b8',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-          margin: [0, 8, 0, 0],
-        },
-
-        // Pied de page
-        {
-          text: `Document généré le ${new Date().toLocaleDateString('fr-FR')} — SUSTPA`,
-          style: 'footer',
-          alignment: 'center',
-          margin: [0, 32, 0, 0],
-        },
+          layout: 'noBorders',
+          margin: [0, 30]
+        }
       ],
       styles: {
-        header: { fontSize: 12, bold: true, color: '#1e293b' },
-        title: { fontSize: 16, bold: true, color: '#2563eb' },
-        sectionTitle: {
-          fontSize: 10,
-          bold: true,
-          color: '#64748b',
-          margin: [0, 0, 0, 6],
-        },
-        tableHeader: {
-          fontSize: 10,
-          bold: true,
-          fillColor: '#f1f5f9',
-          color: '#334155',
-        },
-        cellLabel: { fontSize: 10, bold: true, color: '#64748b' },
-        cellValue: { fontSize: 10, color: '#1e293b' },
-        cellValueBold: { fontSize: 11, bold: true, color: '#15803d' },
-        signatureLabel: { fontSize: 9, color: '#94a3b8', margin: [0, 0, 0, 4] },
-        footer: { fontSize: 8, color: '#94a3b8', italics: true },
+        header: { fontSize: 18, bold: true },
+        subheader: { fontSize: 14, margin: [0, 5] },
+        title: { fontSize: 20, bold: true, alignment: 'center', margin: [0, 20, 0, 20] },
+        section: { fontSize: 12, bold: true, margin: [0, 10, 0, 5] }
       },
     };
 
-    // ─── Génération du buffer PDF ────────────────────────────────────────────
-    if (typeof PdfPrinterModule !== 'function') {
-      throw new Error('PdfPrinterModule is not a valid constructor');
-    }
-
-    // Define a local type to describe pdfDoc
-    type PdfDocumentLike = {
-      on(
-        event: 'data' | 'end' | 'error',
-        handler: (arg?: unknown) => void,
-      ): void;
-      end(): void;
+    const fonts = {
+      Roboto: {
+        normal: 'node_modules/pdfmake/fonts/Roboto/Roboto-Regular.ttf',
+        bold: 'node_modules/pdfmake/fonts/Roboto/Roboto-Medium.ttf',
+        italics: 'node_modules/pdfmake/fonts/Roboto/Roboto-Italic.ttf',
+        bolditalics: 'node_modules/pdfmake/fonts/Roboto/Roboto-MediumItalic.ttf',
+      },
     };
 
-    // Using unknown to avoid type issues with dynamic require
-    const PrinterClass = PdfPrinterModule as {
-      new (fonts: Record<string, Record<string, string>>): {
-        createPdfKitDocument(definition: unknown): PdfDocumentLike;
-      };
-    };
-
-    const printer = new PrinterClass(fonts);
-    const pdfDoc = printer.createPdfKitDocument(docDefinition);
+    const printer = new PdfPrinter(fonts, virtualFs, new URLResolver(virtualFs), undefined);
+    const pdfDoc = await printer.createPdfKitDocument(docDefinition);
 
     const chunks: Buffer[] = [];
     await new Promise<void>((resolve, reject) => {
-      pdfDoc.on('data', (chunk: unknown) => {
-        if (Buffer.isBuffer(chunk)) {
-          chunks.push(chunk);
-        }
-      });
-      pdfDoc.on('end', () => {
-        resolve();
-      });
-      pdfDoc.on('error', (error: unknown) => {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      });
+      pdfDoc.on('data', (chunk: Buffer) => chunks.push(chunk));
+      pdfDoc.on('end', resolve);
+      pdfDoc.on('error', reject);
       pdfDoc.end();
     });
 
     const pdfBuffer = Buffer.concat(chunks);
 
-    // ─── Upload Cloudinary ────────────────────────────────────────────────────
-    const publicId = `sustpa/pv/${defenseId}`;
     const uploadResult = await new Promise<{ secure_url: string }>(
       (resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
           {
             resource_type: 'raw',
-            public_id: publicId,
-            format: 'pdf',
+            public_id: `sustpa/pv/${defenseId}`,
             overwrite: true,
           },
-          (error: any, result: any) => {
-            if (error) reject(error as Error);
+          (error, result) => {
+            if (error) reject(error);
             else resolve(result as { secure_url: string });
           },
         );
@@ -467,14 +253,12 @@ export class DefenseMinutesService {
       },
     );
 
-    // ─── Stocker l'URL dans la base ──────────────────────────────────────────
     await this.db
       .update(defenses)
       .set({ minutesUrl: uploadResult.secure_url, updatedAt: new Date() })
       .where(eq(defenses.id, defenseId));
   }
 
-  // ─── Streamer le PV PDF depuis Cloudinary ─────────────────────────────────
   async streamMinutes(
     actor: JwtPayload,
     defenseId: string,
@@ -486,34 +270,37 @@ export class DefenseMinutesService {
     }
 
     const [defense] = await this.db
-      .select({ minutesUrl: defenses.minutesUrl })
+      .select({
+        minutesUrl: defenses.minutesUrl,
+        projectId: defenses.projectId,
+      })
       .from(defenses)
       .where(eq(defenses.id, defenseId))
       .limit(1);
 
-    if (!defense) throw new NotFoundException('Soutenance introuvable');
-    if (!defense.minutesUrl) {
-      throw new BadRequestException(
-        "Le procès-verbal n'a pas encore été généré",
+    if (!defense?.minutesUrl) throw new NotFoundException('PV introuvable');
+
+    if (actor.role === 'RESPONSIBLE') {
+      const isAuthorized = await this.checkResponsibleAccess(
+        actor.sub,
+        defense.projectId,
       );
+      if (!isAuthorized)
+        throw new ForbiddenException('Accès refusé : PV hors de votre domaine');
     }
 
-    // Stream depuis Cloudinary via le proxy NestJS
-    // Même pattern que le streaming des livrables
     const fileBuffer = await new Promise<Buffer>((resolve, reject) => {
       const protocol = defense.minutesUrl!.startsWith('https') ? https : http;
       protocol.get(defense.minutesUrl!, (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => resolve(Buffer.concat(chunks)));
         res.on('error', reject);
       });
     });
 
-    const readable = Readable.from(fileBuffer);
-    return new StreamableFile(readable, {
+    return new StreamableFile(Readable.from(fileBuffer), {
       type: 'application/pdf',
-      disposition: `attachment; filename="pv_soutenance_${defenseId}.pdf"`,
     });
   }
 }

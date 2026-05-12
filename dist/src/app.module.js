@@ -11,6 +11,7 @@ const common_1 = require("@nestjs/common");
 const config_1 = require("@nestjs/config");
 const core_1 = require("@nestjs/core");
 const mailer_1 = require("@nestjs-modules/mailer");
+const handlebars_adapter_1 = require("@nestjs-modules/mailer/adapters/handlebars.adapter");
 const database_module_1 = require("./database/database.module");
 const auth_module_1 = require("./modules/auth/auth.module");
 const jwt_auth_guard_1 = require("./modules/auth/guards/jwt-auth.guard");
@@ -46,6 +47,13 @@ exports.AppModule = AppModule = __decorate([
                     },
                     defaults: {
                         from: process.env.MAIL_FROM,
+                    },
+                    template: {
+                        dir: process.cwd() + '/src/mail/templates',
+                        adapter: new handlebars_adapter_1.HandlebarsAdapter(),
+                        options: {
+                            strict: true,
+                        },
                     },
                 }),
             }),

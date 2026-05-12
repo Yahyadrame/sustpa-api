@@ -18,6 +18,7 @@ const defense_service_1 = require("./defense.service");
 const current_user_decorator_1 = require("../auth/decorators/current-user.decorator");
 const roles_decorator_1 = require("../auth/decorators/roles.decorator");
 const create_defense_dto_1 = require("./dto/create-defense.dto");
+const update_defense_dto_1 = require("./dto/update-defense.dto");
 const grade_defense_dto_1 = require("./dto/grade-defense.dto");
 const assign_jury_dto_1 = require("./dto/assign-jury.dto");
 let DefenseController = class DefenseController {
@@ -34,6 +35,10 @@ let DefenseController = class DefenseController {
     }
     findOne(user, id) {
         return this.defenseService.findDefenseById(user, id);
+    }
+    updateDefense(user, id, body) {
+        const dto = update_defense_dto_1.UpdateDefenseSchema.parse(body);
+        return this.defenseService.updateDefense(user, id, dto);
     }
     assignJury(user, id, body) {
         const dto = assign_jury_dto_1.AssignJurySchema.parse(body);
@@ -71,7 +76,17 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], DefenseController.prototype, "findOne", null);
 __decorate([
-    (0, common_1.Patch)(':id/assign-jury'),
+    (0, common_1.Patch)(':id'),
+    (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id', common_1.ParseUUIDPipe)),
+    __param(2, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, Object]),
+    __metadata("design:returntype", void 0)
+], DefenseController.prototype, "updateDefense", null);
+__decorate([
+    (0, common_1.Patch)(':id/jury'),
     (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('id', common_1.ParseUUIDPipe)),
@@ -82,7 +97,7 @@ __decorate([
 ], DefenseController.prototype, "assignJury", null);
 __decorate([
     (0, common_1.Patch)(':id/grade'),
-    (0, roles_decorator_1.Roles)('JURY_MEMBER', 'RESPONSIBLE', 'ADMIN'),
+    (0, roles_decorator_1.Roles)('TEACHER', 'JURY_MEMBER', 'ADMIN'),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('id', common_1.ParseUUIDPipe)),
     __param(2, (0, common_1.Body)()),
@@ -91,7 +106,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], DefenseController.prototype, "gradeDefense", null);
 exports.DefenseController = DefenseController = __decorate([
-    (0, common_1.Controller)('defenses'),
+    (0, common_1.Controller)('defense'),
     __metadata("design:paramtypes", [defense_service_1.DefenseService])
 ], DefenseController);
 //# sourceMappingURL=defense.controller.js.map

@@ -9,6 +9,7 @@ import {
   integer,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
+import { studentProfiles, teacherProfiles } from './profiles.schema';
 
 // MODIFIÉ : RESPONSIBLE → RESPONSIBLE
 export const roleEnum = pgEnum('role', [
@@ -67,10 +68,15 @@ export const emailVerificationCodes = pgTable('email_verification_codes', {
 });
 
 // ─── Relations ───────────────────────────────────────────────
-export const usersRelations = relations(users, ({ many }) => ({
+export const usersRelations = relations(users, ({ many, one }) => ({
   refreshTokens: many(refreshTokens),
   passwordResets: many(passwordResets),
   emailVerificationCodes: many(emailVerificationCodes),
+  profile: one(studentProfiles, {
+    fields: [users.id],
+    references: [studentProfiles.userId],
+    relationName: 'user_profile',
+  }),
 }));
 
 export const refreshTokensRelations = relations(refreshTokens, ({ one }) => ({

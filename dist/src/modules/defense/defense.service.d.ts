@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import type { CreateDefenseDto } from './dto/create-defense.dto';
+import { UpdateDefenseDto } from './dto/update-defense.dto';
 import type { GradeDefenseDto } from './dto/grade-defense.dto';
 import type { AssignJuryDto } from './dto/assign-jury.dto';
 export declare class DefenseService {
@@ -28,6 +29,16 @@ export declare class DefenseService {
         minutesUrl: string | null;
     }>;
     findAllDefenses(actor: JwtPayload): Promise<{
+        project: {
+            id: string;
+            title: string;
+            type: "PFE" | "MEMOIRE" | "THESE";
+        } | null;
+        jury: {
+            id: string;
+            teacherId: string;
+            juryRole: "PRESIDENT" | "RAPPORTEUR" | "EXAMINATEUR" | "ENCADRANT";
+        }[];
         id: string;
         projectId: string;
         room: string | null;
@@ -64,6 +75,19 @@ export declare class DefenseService {
             createdAt: Date;
             updatedAt: Date;
         };
+        canManagePV: boolean;
+        id: string;
+        projectId: string;
+        room: string | null;
+        scheduledAt: Date | null;
+        finalGrade: number | null;
+        remarks: string | null;
+        minutesUrl: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    private calculatePvPermissions;
+    updateDefense(actor: JwtPayload, defenseId: string, dto: UpdateDefenseDto): Promise<{
         id: string;
         projectId: string;
         room: string | null;

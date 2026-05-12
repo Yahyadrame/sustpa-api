@@ -18,22 +18,22 @@ help:
 	@echo "╚════════════════════════════════════════════════════════════╝"
 
 up:
-	docker-compose up -d
+	docker compose up -d
 	@echo "✅ Services démarrés : PostgreSQL + API"
 
 down:
-	docker-compose down
+	docker compose down
 	@echo "🛑 Services arrêtés"
 
 restart:
-	docker-compose restart
+	docker compose restart
 	@echo "🔄 Services redémarrés"
 
 logs:
-	docker-compose logs -f
+	docker compose logs -f
 
 clean:
-	docker-compose down -v --remove-orphans
+	docker compose down -v --remove-orphans
 	@echo "🧹 Nettoyage complet effectué"
 
 db-generate:
@@ -49,11 +49,11 @@ db-studio:
 	@echo "🎨 Drizzle Studio lancé sur https://local.drizzle.studio"
 
 seed:
-	tsx src/database/seeds/seed.ts
+	npx tsx src/database/seeds/seed.ts
 	@echo "🌱 Base de données remplie avec les données de test"
-
+	
 build:
-	docker-compose build --no-cache
+	docker compose build --no-cache
 	@echo "🏗️  Image Docker construite"
 
 dev:

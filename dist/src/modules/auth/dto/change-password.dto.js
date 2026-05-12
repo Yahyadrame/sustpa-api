@@ -14,5 +14,6 @@ exports.ChangePasswordSchema = zod_1.z.object({
         .string()
         .min(8, 'Au moins 8 caractères')
         .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])/, 'Doit contenir majuscule, minuscule, chiffre et caractère spécial'),
+    otpCode: zod_1.z.string().length(6, 'Le code doit contenir 6 chiffres'),
 });
 //# sourceMappingURL=change-password.dto.js.map

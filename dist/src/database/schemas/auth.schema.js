@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.emailVerificationCodesRelations = exports.passwordResetsRelations = exports.refreshTokensRelations = exports.usersRelations = exports.emailVerificationCodes = exports.passwordResets = exports.refreshTokens = exports.users = exports.roleEnum = void 0;
 const pg_core_1 = require("drizzle-orm/pg-core");
 const drizzle_orm_1 = require("drizzle-orm");
+const profiles_schema_1 = require("./profiles.schema");
 exports.roleEnum = (0, pg_core_1.pgEnum)('role', [
     'ADMIN',
     'STUDENT',
@@ -53,10 +54,15 @@ exports.emailVerificationCodes = (0, pg_core_1.pgTable)('email_verification_code
     attempts: (0, pg_core_1.integer)('attempts').notNull().default(0),
     createdAt: (0, pg_core_1.timestamp)('created_at').notNull().defaultNow(),
 });
-exports.usersRelations = (0, drizzle_orm_1.relations)(exports.users, ({ many }) => ({
+exports.usersRelations = (0, drizzle_orm_1.relations)(exports.users, ({ many, one }) => ({
     refreshTokens: many(exports.refreshTokens),
     passwordResets: many(exports.passwordResets),
     emailVerificationCodes: many(exports.emailVerificationCodes),
+    profile: one(profiles_schema_1.studentProfiles, {
+        fields: [exports.users.id],
+        references: [profiles_schema_1.studentProfiles.userId],
+        relationName: 'user_profile',
+    }),
 }));
 exports.refreshTokensRelations = (0, drizzle_orm_1.relations)(exports.refreshTokens, ({ one }) => ({
     user: one(exports.users, { fields: [exports.refreshTokens.userId], references: [exports.users.id] }),

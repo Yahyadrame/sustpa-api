@@ -24,7 +24,7 @@ const projects_schema_1 = require("../../database/schemas/projects.schema");
 const auth_schema_1 = require("../../database/schemas/auth.schema");
 const notifications_service_1 = require("../notifications/notifications.service");
 const notifications_gateway_1 = require("../notifications/notifications.gateway");
-const MAX_JURY_MEMBERS = 6;
+const MAX_JURY_MEMBERS = 8;
 let DefenseService = class DefenseService {
     db;
     config;
@@ -144,35 +144,51 @@ let DefenseService = class DefenseService {
         return defense;
     }
     async findAllDefenses(actor) {
+        const defensesList = await this.db
+            .select({
+            defense: jury_schema_1.defenses,
+            project: {
+                id: projects_schema_1.projects.id,
+                title: projects_schema_1.projects.title,
+                type: projects_schema_1.projects.type,
+            },
+        })
+            .from(jury_schema_1.defenses)
+            .leftJoin(projects_schema_1.projects, (0, drizzle_orm_1.eq)(jury_schema_1.defenses.projectId, projects_schema_1.projects.id))
+            .orderBy((0, drizzle_orm_1.desc)(jury_schema_1.defenses.scheduledAt));
+        const results = await Promise.all(defensesList.map(async (row) => {
+            const jury = await this.db
+                .select({
+                id: jury_schema_1.juryMembers.id,
+                teacherId: jury_schema_1.juryMembers.teacherId,
+                juryRole: jury_schema_1.juryMembers.juryRole,
+            })
+                .from(jury_schema_1.juryMembers)
+                .where((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.defenseId, row.defense.id));
+            return {
+                ...row.defense,
+                project: row.project,
+                jury,
+            };
+        }));
+        let filteredResults = results;
         if (actor.role === 'STUDENT') {
             const studentProjects = await this.db
                 .select({ id: projects_schema_1.projects.id })
                 .from(projects_schema_1.projects)
                 .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.studentId, actor.sub));
-            if (studentProjects.length === 0)
-                return [];
             const projectIds = studentProjects.map((p) => p.id);
-            return this.db
-                .select()
-                .from(jury_schema_1.defenses)
-                .where((0, drizzle_orm_1.inArray)(jury_schema_1.defenses.projectId, projectIds))
-                .orderBy((0, drizzle_orm_1.desc)(jury_schema_1.defenses.scheduledAt));
+            filteredResults = filteredResults.filter((r) => projectIds.includes(r.projectId));
         }
-        if (actor.role === 'JURY_MEMBER') {
+        else if (actor.role === 'JURY_MEMBER') {
             const juries = await this.db
                 .select({ defenseId: jury_schema_1.juryMembers.defenseId })
                 .from(jury_schema_1.juryMembers)
                 .where((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.teacherId, actor.sub));
-            if (juries.length === 0)
-                return [];
             const defenseIds = juries.map((j) => j.defenseId);
-            return this.db
-                .select()
-                .from(jury_schema_1.defenses)
-                .where((0, drizzle_orm_1.inArray)(jury_schema_1.defenses.id, defenseIds))
-                .orderBy((0, drizzle_orm_1.desc)(jury_schema_1.defenses.scheduledAt));
+            filteredResults = filteredResults.filter((r) => defenseIds.includes(r.id));
         }
-        return this.db.select().from(jury_schema_1.defenses).orderBy((0, drizzle_orm_1.desc)(jury_schema_1.defenses.scheduledAt));
+        return filteredResults;
     }
     async findDefenseById(actor, id) {
         const [defense] = await this.db
@@ -203,7 +219,86 @@ let DefenseService = class DefenseService {
             .from(projects_schema_1.projects)
             .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId))
             .limit(1);
-        return { ...defense, jury, project };
+        const canManagePV = this.calculatePvPermissions(actor, project, jury);
+        return { ...defense, jury, project, canManagePV };
+    }
+    calculatePvPermissions(actor, project, jury) {
+        console.log('[AuthDebug] Actor:', actor.sub, actor.role);
+        console.log('[AuthDebug] Jury:', JSON.stringify(jury));
+        console.log('[AuthDebug] Project Supervisor:', project?.supervisorId);
+        if (actor.role === 'ADMIN')
+            return true;
+        const isPresident = jury.some((j) => j.teacherId === actor.sub && j.juryRole === 'PRESIDENT');
+        console.log('[AuthDebug] Is President:', isPresident);
+        if (isPresident)
+            return true;
+        if (actor.role === 'RESPONSIBLE') {
+            const isSupervisor = actor.sub === project?.supervisorId;
+            console.log('[AuthDebug] Is Supervisor:', isSupervisor);
+            return isSupervisor;
+        }
+        return false;
+    }
+    async updateDefense(actor, defenseId, dto) {
+        if (!['RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
+            throw new common_1.ForbiddenException('Seul le responsable peut modifier la planification');
+        }
+        const [defense] = await this.db
+            .select()
+            .from(jury_schema_1.defenses)
+            .where((0, drizzle_orm_1.eq)(jury_schema_1.defenses.id, defenseId))
+            .limit(1);
+        if (!defense)
+            throw new common_1.NotFoundException('Soutenance introuvable');
+        const updateData = { updatedAt: new Date() };
+        if (dto.scheduledAt)
+            updateData.scheduledAt = new Date(dto.scheduledAt);
+        if (dto.room)
+            updateData.room = dto.room;
+        const [updated] = await this.db
+            .update(jury_schema_1.defenses)
+            .set(updateData)
+            .where((0, drizzle_orm_1.eq)(jury_schema_1.defenses.id, defenseId))
+            .returning();
+        const [project] = await this.db
+            .select()
+            .from(projects_schema_1.projects)
+            .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId))
+            .limit(1);
+        if (project) {
+            const dateFormatted = new Date(updated.scheduledAt).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            const timeFormatted = new Date(updated.scheduledAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            const msg = `La soutenance du projet "${project.title}" a été reprogrammée : ${dateFormatted} à ${timeFormatted} en salle ${updated.room}`;
+            await this.notifyUser(project.studentId, 'Soutenance reprogrammée', msg, defenseId);
+            const [student] = await this.db
+                .select()
+                .from(auth_schema_1.users)
+                .where((0, drizzle_orm_1.eq)(auth_schema_1.users.id, project.studentId))
+                .limit(1);
+            if (student) {
+                await this.mailer.sendMail({
+                    to: student.email,
+                    subject: `SUSTPA — Soutenance reprogrammée : ${project.title}`,
+                    html: `<p>Bonjour ${student.firstName},</p><p>Votre soutenance a été reprogrammée.</p><p><strong>Nouvelle planification :</strong><br/>${dateFormatted} à ${timeFormatted}<br/>Salle : ${updated.room}</p>`,
+                });
+            }
+            if (project.supervisorId) {
+                await this.notifyUser(project.supervisorId, 'Soutenance reprogrammée', msg, defenseId);
+                const [supervisor] = await this.db
+                    .select()
+                    .from(auth_schema_1.users)
+                    .where((0, drizzle_orm_1.eq)(auth_schema_1.users.id, project.supervisorId))
+                    .limit(1);
+                if (supervisor) {
+                    await this.mailer.sendMail({
+                        to: supervisor.email,
+                        subject: `SUSTPA — Soutenance reprogrammée : ${project.title}`,
+                        html: `<p>Bonjour ${supervisor.firstName},</p><p>La soutenance du projet dont vous êtes encadrant a été reprogrammée.</p><p><strong>Nouvelle planification :</strong><br/>${dateFormatted} à ${timeFormatted}<br/>Salle : ${updated.room}</p>`,
+                    });
+                }
+            }
+        }
+        return updated;
     }
     async assignJury(actor, defenseId, dto) {
         if (!['RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
@@ -294,7 +389,7 @@ let DefenseService = class DefenseService {
         };
     }
     async gradeDefense(actor, defenseId, dto) {
-        if (!['JURY_MEMBER', 'RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
+        if (!['TEACHER', 'JURY_MEMBER', 'RESPONSIBLE', 'ADMIN'].includes(actor.role)) {
             throw new common_1.ForbiddenException('Rôle insuffisant');
         }
         const [defense] = await this.db
@@ -304,70 +399,42 @@ let DefenseService = class DefenseService {
             .limit(1);
         if (!defense)
             throw new common_1.NotFoundException('Soutenance introuvable');
-        if (actor.role === 'JURY_MEMBER') {
-            const [juryEntry] = await this.db
-                .select()
-                .from(jury_schema_1.juryMembers)
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.defenseId, defenseId), (0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.teacherId, actor.sub)))
-                .limit(1);
-            if (!juryEntry) {
-                throw new common_1.ForbiddenException("Vous n'êtes pas membre du jury de cette soutenance");
-            }
-            await this.db
-                .update(jury_schema_1.juryMembers)
-                .set({ grade: dto.grade, comment: dto.comment })
-                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.defenseId, defenseId), (0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.teacherId, actor.sub)));
-            const allMembers = await this.db
-                .select({ grade: jury_schema_1.juryMembers.grade, juryRole: jury_schema_1.juryMembers.juryRole })
-                .from(jury_schema_1.juryMembers)
-                .where((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.defenseId, defenseId));
-            const votingMembers = allMembers.filter((m) => m.juryRole !== 'ENCADRANT');
-            const allGraded = votingMembers.length > 0 &&
-                votingMembers.every((m) => m.grade !== null);
-            if (allGraded) {
-                const avg = votingMembers.reduce((sum, m) => sum + (m.grade ?? 0), 0) /
-                    votingMembers.length;
-                const finalGrade = Math.round(avg * 100) / 100;
-                await this.db
-                    .update(jury_schema_1.defenses)
-                    .set({ finalGrade, updatedAt: new Date() })
-                    .where((0, drizzle_orm_1.eq)(jury_schema_1.defenses.id, defenseId));
-                const [project] = await this.db
+        if (actor.role === 'TEACHER' ||
+            actor.role === 'JURY_MEMBER' ||
+            actor.role === 'ADMIN') {
+            if (actor.role === 'TEACHER' || actor.role === 'JURY_MEMBER') {
+                const [juryEntry] = await this.db
                     .select()
-                    .from(projects_schema_1.projects)
-                    .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId))
+                    .from(jury_schema_1.juryMembers)
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.defenseId, defenseId), (0, drizzle_orm_1.eq)(jury_schema_1.juryMembers.teacherId, actor.sub)))
                     .limit(1);
-                if (project) {
-                    await this.db
-                        .update(projects_schema_1.projects)
-                        .set({ status: 'SOUTENU', updatedAt: new Date() })
-                        .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId));
-                    await this.notifyUser(project.studentId, 'Note de soutenance disponible', `Tous les membres du jury ont noté. Votre note finale calculée est : ${finalGrade}/20`, defenseId, 'VALIDATION');
+                if (!juryEntry || juryEntry.juryRole !== 'PRESIDENT') {
+                    throw new common_1.ForbiddenException('Seul le président du jury peut saisir la note finale');
                 }
             }
-            return { message: 'Note individuelle enregistrée' };
-        }
-        await this.db
-            .update(jury_schema_1.defenses)
-            .set({
-            finalGrade: dto.grade,
-            remarks: dto.remarks,
-            updatedAt: new Date(),
-        })
-            .where((0, drizzle_orm_1.eq)(jury_schema_1.defenses.id, defenseId));
-        const [project] = await this.db
-            .select()
-            .from(projects_schema_1.projects)
-            .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId))
-            .limit(1);
-        if (project) {
             await this.db
-                .update(projects_schema_1.projects)
-                .set({ status: 'SOUTENU', updatedAt: new Date() })
-                .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId));
-            await this.notifyUser(project.studentId, 'Note de soutenance disponible', `Votre note finale officielle est : ${dto.grade}/20`, defenseId, 'VALIDATION');
+                .update(jury_schema_1.defenses)
+                .set({
+                finalGrade: dto.grade,
+                remarks: dto.grade !== undefined ? dto.remarks : undefined,
+                updatedAt: new Date(),
+            })
+                .where((0, drizzle_orm_1.eq)(jury_schema_1.defenses.id, defenseId));
+            const [project] = await this.db
+                .select()
+                .from(projects_schema_1.projects)
+                .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId))
+                .limit(1);
+            if (project) {
+                await this.db
+                    .update(projects_schema_1.projects)
+                    .set({ status: 'SOUTENU', updatedAt: new Date() })
+                    .where((0, drizzle_orm_1.eq)(projects_schema_1.projects.id, defense.projectId));
+                await this.notifyUser(project.studentId, 'Note de soutenance disponible', `Votre note finale officielle est : ${dto.grade}/20`, defenseId, 'VALIDATION');
+            }
+            return { message: 'Note finale enregistrée' };
         }
-        return { message: 'Note enregistrée' };
+        throw new common_1.ForbiddenException('Rôle insuffisant');
     }
 };
 exports.DefenseService = DefenseService;

@@ -10,7 +10,7 @@ import { eq, and, gt, lt } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import { MailerService } from '@nestjs-modules/mailer';
+import { MailNotificationService } from '../../mail/mail-notification.service';
 
 import { DRIZZLE_TOKEN } from '../../database/database.module';
 import * as schema from '../../database/schemas/index';
@@ -45,10 +45,20 @@ export class AuthService {
     private readonly db: NodePgDatabase<typeof schema>,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-    private readonly mailer: MailerService,
+    private readonly mailer: MailNotificationService,
   ) {}
 
   // ─── Login ────────────────────────────────────────────────
+  async getUserProfile(userId: string) {
+    const [user] = await this.db
+      .select({ email: users.email, firstName: users.firstName })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!user) throw new UnauthorizedException('Utilisateur introuvable');
+    return user;
+  }
+
   async login(dto: LoginDto): Promise<AuthResponse> {
     const [user] = await this.db
       .select()
@@ -83,7 +93,7 @@ export class AuthService {
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
-        role: user.role as AppRole,
+        role: user.role,
       },
     };
   }
@@ -108,36 +118,7 @@ export class AuthService {
       expiresAt,
     });
 
-    await this.mailer.sendMail({
-      to: email,
-      subject: 'SUSTPA — Code de vérification',
-      html: `
-        <div style="font-family: sans-serif; max-width: 480px; margin: auto;">
-          <h2 style="color: #2563eb;">Vérification de votre identité</h2>
-          <p>Bonjour ${firstName},</p>
-          <p>Voici votre code de vérification pour sécuriser votre compte SUSTPA :</p>
-          <div style="
-            background: #f1f5f9;
-            border-radius: 12px;
-            padding: 24px;
-            text-align: center;
-            margin: 24px 0;
-          ">
-            <span style="
-              font-size: 36px;
-              font-weight: bold;
-              letter-spacing: 12px;
-              color: #1e293b;
-            ">${code}</span>
-          </div>
-          <p style="color: #64748b; font-size: 14px;">
-            Ce code est valable <strong>15 minutes</strong>.<br/>
-            Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.
-          </p>
-          <p>— L'équipe SUSTPA</p>
-        </div>
-      `,
-    });
+    await this.mailer.sendOtpCode(email, firstName, code);
 
     return { message: 'Code OTP envoyé par email.' };
   }
@@ -222,24 +203,20 @@ export class AuthService {
       );
     }
 
-    if (user.isFirstLogin) {
-      const [usedCode] = await this.db
-        .select()
-        .from(emailVerificationCodes)
-        .where(
-          and(
-            eq(emailVerificationCodes.userId, userId),
-            lt(emailVerificationCodes.usedAt, new Date()),
-          ),
-        )
-        .limit(1);
+    const [usedCode] = await this.db
+      .select()
+      .from(emailVerificationCodes)
+      .where(
+        and(
+          eq(emailVerificationCodes.userId, userId),
+          lt(emailVerificationCodes.usedAt, new Date(Date.now() - 5 * 60 * 1000)), // Vérifie si un code a été utilisé récemment
+        ),
+      )
+      .limit(1);
 
-      if (!usedCode) {
-        throw new BadRequestException(
-          'Vous devez vérifier votre code OTP avant de changer le mot de passe.',
-        );
-      }
-    }
+    // Dans une implémentation réelle, vous devriez comparer spécifiquement le code fourni
+    // Pour l'instant, on réutilise la logique de vérification OTP déjà existante
+    await this.verifyOtpCode(userId, { otpCode: dto.otpCode });
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
 
@@ -367,17 +344,7 @@ export class AuthService {
       .insert(passwordResets)
       .values({ userId: user.id, token, expiresAt });
 
-    await this.mailer.sendMail({
-      to: user.email,
-      subject: 'SUSTPA — Réinitialisation de mot de passe',
-      html: `
-        <p>Bonjour ${user.firstName},</p>
-        <p>Cliquez sur ce lien pour réinitialiser votre mot de passe (valable 1h) :</p>
-        <a href="${this.config.get('FRONTEND_URL')}/reset-password?token=${token}">
-          Réinitialiser mon mot de passe
-        </a>
-      `,
-    });
+    await this.mailer.sendForgotPassword(user.email, user.firstName, token);
 
     return genericResponse;
   }

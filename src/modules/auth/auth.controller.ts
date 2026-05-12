@@ -109,6 +109,14 @@ export class AuthController {
     return this.authService.resendOtpCode(user.sub);
   }
 
+  @Post('request-otp-change')
+  @HttpCode(HttpStatus.OK)
+  async requestOtpChange(@CurrentUser() user: JwtPayload) {
+    // Récupérer l'email de l'utilisateur
+    const userEntity = await this.authService.getUserProfile(user.sub);
+    return this.authService.sendOtpCode(user.sub, userEntity.email, userEntity.firstName);
+  }
+
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   changePassword(@CurrentUser() user: JwtPayload, @Body() body: unknown) {

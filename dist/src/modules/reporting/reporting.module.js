@@ -10,14 +10,16 @@ exports.ReportingModule = void 0;
 const common_1 = require("@nestjs/common");
 const reporting_controller_1 = require("./reporting.controller");
 const reporting_service_1 = require("./reporting.service");
+const pv_generator_service_1 = require("./pv-generator.service");
+const pdf_generator_service_1 = require("./pdf-generator.service");
 let ReportingModule = class ReportingModule {
 };
 exports.ReportingModule = ReportingModule;
 exports.ReportingModule = ReportingModule = __decorate([
     (0, common_1.Module)({
         controllers: [reporting_controller_1.ReportingController],
-        providers: [reporting_service_1.ReportingService],
-        exports: [reporting_service_1.ReportingService],
+        providers: [reporting_service_1.ReportingService, pv_generator_service_1.PVGeneratorService, pdf_generator_service_1.PDFGeneratorService],
+        exports: [reporting_service_1.ReportingService, pv_generator_service_1.PVGeneratorService, pdf_generator_service_1.PDFGeneratorService],
     })
 ], ReportingModule);
 //# sourceMappingURL=reporting.module.js.map

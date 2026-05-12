@@ -37,7 +37,7 @@ let DefenseMinutesController = class DefenseMinutesController {
 exports.DefenseMinutesController = DefenseMinutesController;
 __decorate([
     (0, common_1.Post)(':id/minutes'),
-    (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN'),
+    (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN', 'TEACHER'),
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
     __param(0, (0, current_user_decorator_1.CurrentUser)()),
     __param(1, (0, common_1.Param)('id', common_1.ParseUUIDPipe)),

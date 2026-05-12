@@ -23,6 +23,9 @@ export declare class AuthController {
     resendOtp(user: JwtPayload): Promise<{
         message: string;
     }>;
+    requestOtpChange(user: JwtPayload): Promise<{
+        message: string;
+    }>;
     changePassword(user: JwtPayload, body: unknown): Promise<{
         message: string;
     }>;

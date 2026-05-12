@@ -15,13 +15,33 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReportingController = void 0;
 const common_1 = require("@nestjs/common");
 const reporting_service_1 = require("./reporting.service");
+const pv_generator_service_1 = require("./pv-generator.service");
+const pdf_generator_service_1 = require("./pdf-generator.service");
 const current_user_decorator_1 = require("../auth/decorators/current-user.decorator");
 const roles_decorator_1 = require("../auth/decorators/roles.decorator");
 const report_filters_dto_1 = require("./dto/report-filters.dto");
 let ReportingController = class ReportingController {
     reportingService;
-    constructor(reportingService) {
+    pvGeneratorService;
+    pdfGeneratorService;
+    constructor(reportingService, pvGeneratorService, pdfGeneratorService) {
         this.reportingService = reportingService;
+        this.pvGeneratorService = pvGeneratorService;
+        this.pdfGeneratorService = pdfGeneratorService;
+    }
+    async generateDynamicPV(defenseId, dto, res) {
+        const baseData = await this.pvGeneratorService.getPVData(defenseId);
+        const dynamicData = { ...baseData, manualFields: dto.manualFields, theseSpecific: dto.theseSpecific };
+        const pdfBuffer = await this.pdfGeneratorService.generateDynamicPV(dynamicData, dto.projectType);
+        res.set({
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="PV_${dto.projectType}_${defenseId}.pdf"`,
+            'Content-Length': pdfBuffer.length,
+        });
+        return new common_1.StreamableFile(pdfBuffer);
+    }
+    getPVData(defenseId) {
+        return this.pvGeneratorService.getPVData(defenseId);
     }
     getGlobalStats(user) {
         return this.reportingService.getGlobalStats(user);
@@ -38,6 +58,24 @@ let ReportingController = class ReportingController {
     }
 };
 exports.ReportingController = ReportingController;
+__decorate([
+    (0, common_1.Post)('pv/:defenseId/generate'),
+    (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN', 'TEACHER'),
+    __param(0, (0, common_1.Param)('defenseId')),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object, Object]),
+    __metadata("design:returntype", Promise)
+], ReportingController.prototype, "generateDynamicPV", null);
+__decorate([
+    (0, common_1.Get)('pv/:defenseId'),
+    (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN', 'TEACHER'),
+    __param(0, (0, common_1.Param)('defenseId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], ReportingController.prototype, "getPVData", null);
 __decorate([
     (0, common_1.Get)('global'),
     (0, roles_decorator_1.Roles)('RESPONSIBLE', 'ADMIN'),
@@ -73,6 +111,8 @@ __decorate([
 ], ReportingController.prototype, "exportProjects", null);
 exports.ReportingController = ReportingController = __decorate([
     (0, common_1.Controller)('reporting'),
-    __metadata("design:paramtypes", [reporting_service_1.ReportingService])
+    __metadata("design:paramtypes", [reporting_service_1.ReportingService,
+        pv_generator_service_1.PVGeneratorService,
+        pdf_generator_service_1.PDFGeneratorService])
 ], ReportingController);
 //# sourceMappingURL=reporting.controller.js.map

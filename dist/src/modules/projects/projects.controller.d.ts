@@ -100,6 +100,9 @@ export declare class ProjectsController {
         createdAt: Date;
         updatedAt: Date;
     }>;
+    deleteSubject(user: JwtPayload, id: string): Promise<{
+        message: string;
+    }>;
     validateSubject(user: JwtPayload, id: string, body: unknown): Promise<{
         message: string;
     }>;

@@ -63,6 +63,10 @@ let AuthController = class AuthController {
     resendOtp(user) {
         return this.authService.resendOtpCode(user.sub);
     }
+    async requestOtpChange(user) {
+        const userEntity = await this.authService.getUserProfile(user.sub);
+        return this.authService.sendOtpCode(user.sub, userEntity.email, userEntity.firstName);
+    }
     changePassword(user, body) {
         const dto = change_password_dto_1.ChangePasswordSchema.parse(body);
         return this.authService.changePassword(user.sub, dto);
@@ -114,6 +118,14 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", void 0)
 ], AuthController.prototype, "resendOtp", null);
+__decorate([
+    (0, common_1.Post)('request-otp-change'),
+    (0, common_1.HttpCode)(common_1.HttpStatus.OK),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "requestOtpChange", null);
 __decorate([
     (0, common_1.Post)('change-password'),
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),

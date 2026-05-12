@@ -33,6 +33,7 @@ export declare class DeliverablesService {
         fileSize: number;
         mimeType: string;
     }>;
+    private checkResponsibleAccess;
     findAllDeliverables(actor: JwtPayload): Promise<{
         id: string;
         milestoneId: string;

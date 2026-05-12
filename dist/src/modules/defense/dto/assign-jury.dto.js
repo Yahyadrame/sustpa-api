@@ -18,6 +18,6 @@ exports.AssignJurySchema = zod_1.z.object({
     members: zod_1.z
         .array(exports.AssignJuryMemberSchema)
         .min(1, 'Au moins 1 membre de jury requis')
-        .max(5, "Maximum 5 membres explicites (l'encadrant est ajouté automatiquement)"),
+        .max(8, "Maximum 8 membres explicites (l'encadrant est ajouté automatiquement)"),
 });
 //# sourceMappingURL=assign-jury.dto.js.map

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { MailerModule } from '@nestjs-modules/mailer';
+import { HandlebarsAdapter } from '@nestjs-modules/mailer/adapters/handlebars.adapter';
 
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -21,10 +22,8 @@ import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
-    // Config globale — disponible partout
     ConfigModule.forRoot({ isGlobal: true, envFilePath: '.env' }),
 
-    // Mailer (Brevo SMTP)
     MailerModule.forRootAsync({
       useFactory: () => ({
         transport: {
@@ -38,6 +37,13 @@ import { AdminModule } from './modules/admin/admin.module';
         },
         defaults: {
           from: process.env.MAIL_FROM,
+        },
+        template: {
+          dir: process.cwd() + '/src/mail/templates',
+          adapter: new HandlebarsAdapter(),
+          options: {
+            strict: true,
+          },
         },
       }),
     }),
@@ -56,8 +62,8 @@ import { AdminModule } from './modules/admin/admin.module';
     ArchiveModule,
     AdminModule,
   ],
+
   providers: [
-    // Guards globaux — JWT + RBAC appliqués sur toutes les routes
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

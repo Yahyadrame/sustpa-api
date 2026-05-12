@@ -63,8 +63,11 @@ let ProjectsService = class ProjectsService {
         }
         const requiredLevel = PROJECT_TYPE_TO_RESPONSIBLE[projectType];
         if (profile.responsibleLevel !== requiredLevel) {
-            throw new common_1.ForbiddenException(`Ce sujet (${projectType}) est géré par le responsable niveau ${requiredLevel}`);
+            throw new common_1.ForbiddenException(`Ce projet (${projectType}) est géré par le responsable niveau ${requiredLevel}`);
         }
+    }
+    getProjectType(project) {
+        return project.type;
     }
     async getResponsibleAllowedTypes(actorId) {
         const [profile] = await this.db
@@ -74,7 +77,7 @@ let ProjectsService = class ProjectsService {
             .limit(1);
         if (!profile?.responsibleLevel)
             return [];
-        return (RESPONSIBLE_TO_TYPES[profile.responsibleLevel] ?? []);
+        return RESPONSIBLE_TO_TYPES[profile.responsibleLevel] ?? [];
     }
     currentAcademicYear() {
         const now = new Date();
@@ -118,6 +121,9 @@ let ProjectsService = class ProjectsService {
         }
         else if (!SUPERVISOR_ROLES.includes(actor.role)) {
             throw new common_1.ForbiddenException('Rôle insuffisant');
+        }
+        else if (actor.role === 'RESPONSIBLE') {
+            await this.assertResponsibleScope(actor.sub, this.getProjectType(project));
         }
         const [updated] = await this.db
             .update(projects_schema_1.projects)
@@ -237,6 +243,9 @@ let ProjectsService = class ProjectsService {
             .limit(1);
         if (!project)
             throw new common_1.NotFoundException('Projet introuvable');
+        if (actor.role === 'RESPONSIBLE') {
+            await this.assertResponsibleScope(actor.sub, this.getProjectType(project));
+        }
         if (project.status !== 'PROPOSITION') {
             throw new common_1.BadRequestException('Ce projet ne peut plus être examiné');
         }
@@ -306,6 +315,9 @@ let ProjectsService = class ProjectsService {
             .limit(1);
         if (!project)
             throw new common_1.NotFoundException('Projet introuvable');
+        if (actor.role === 'RESPONSIBLE') {
+            await this.assertResponsibleScope(actor.sub, this.getProjectType(project));
+        }
         if (project.supervisorId !== actor.sub) {
             throw new common_1.ForbiddenException("Vous n'êtes pas l'encadrant de ce projet");
         }
@@ -345,6 +357,9 @@ let ProjectsService = class ProjectsService {
             .limit(1);
         if (!project)
             throw new common_1.NotFoundException('Projet introuvable');
+        if (actor.role === 'RESPONSIBLE') {
+            await this.assertResponsibleScope(actor.sub, this.getProjectType(project));
+        }
         if (project.supervisorId !== actor.sub) {
             throw new common_1.ForbiddenException("Vous n'êtes pas l'encadrant de ce projet");
         }
@@ -435,46 +450,46 @@ let ProjectsService = class ProjectsService {
         return subject;
     }
     async findAllSubjects(actor) {
-        if (actor.role === 'STUDENT') {
-            const subjectList = await this.db
-                .select()
-                .from(projects_schema_1.projectSubjects)
-                .where((0, drizzle_orm_1.inArray)(projects_schema_1.projectSubjects.validationStatus, ['VALIDATED', 'CLOSED']))
-                .orderBy((0, drizzle_orm_1.desc)(projects_schema_1.projectSubjects.createdAt));
-            const myApplications = await this.db
-                .select({
-                subjectId: projects_schema_1.subjectApplications.subjectId,
-                status: projects_schema_1.subjectApplications.status,
-            })
-                .from(projects_schema_1.subjectApplications)
-                .where((0, drizzle_orm_1.eq)(projects_schema_1.subjectApplications.studentId, actor.sub));
-            const appliedMap = new Map(myApplications.map((a) => [a.subjectId, a.status]));
-            return subjectList.map((s) => ({
-                ...s,
-                myApplicationStatus: appliedMap.get(s.id) ?? null,
-            }));
-        }
-        if (actor.role === 'TEACHER') {
-            return this.db
-                .select()
-                .from(projects_schema_1.projectSubjects)
-                .where((0, drizzle_orm_1.eq)(projects_schema_1.projectSubjects.supervisorId, actor.sub))
-                .orderBy((0, drizzle_orm_1.desc)(projects_schema_1.projectSubjects.createdAt));
-        }
-        if (actor.role === 'RESPONSIBLE') {
-            const allowedTypes = await this.getResponsibleAllowedTypes(actor.sub);
-            if (allowedTypes.length === 0)
-                return [];
-            return this.db
-                .select()
-                .from(projects_schema_1.projectSubjects)
-                .where((0, drizzle_orm_1.inArray)(projects_schema_1.projectSubjects.type, allowedTypes))
-                .orderBy((0, drizzle_orm_1.desc)(projects_schema_1.projectSubjects.createdAt));
-        }
-        return this.db
+        const subjects = await this.db
             .select()
             .from(projects_schema_1.projectSubjects)
             .orderBy((0, drizzle_orm_1.desc)(projects_schema_1.projectSubjects.createdAt));
+        return subjects.filter((s) => {
+            if (s.validationStatus === 'CLOSED')
+                return true;
+            if (s.proposedByStudentId === actor.sub || s.supervisorId === actor.sub)
+                return true;
+            if (s.validationStatus === 'REJECTED')
+                return false;
+            if (actor.role === 'STUDENT')
+                return s.validationStatus === 'VALIDATED';
+            if (actor.role === 'TEACHER')
+                return s.supervisorId === actor.sub;
+            if (actor.role === 'RESPONSIBLE')
+                return true;
+            return true;
+        });
+    }
+    async deleteSubject(actor, subjectId) {
+        const [subject] = await this.db
+            .select()
+            .from(projects_schema_1.projectSubjects)
+            .where((0, drizzle_orm_1.eq)(projects_schema_1.projectSubjects.id, subjectId))
+            .limit(1);
+        if (!subject)
+            throw new common_1.NotFoundException('Sujet introuvable');
+        const isOwner = subject.proposedByStudentId === actor.sub ||
+            subject.supervisorId === actor.sub;
+        if (!isOwner && actor.role !== 'ADMIN')
+            throw new common_1.ForbiddenException('Accès refusé');
+        if (subject.validationStatus !== 'REJECTED') {
+            throw new common_1.BadRequestException('Seuls les sujets refusés peuvent être supprimés');
+        }
+        await this.db
+            .delete(projects_schema_1.projectSubjects)
+            .where((0, drizzle_orm_1.eq)(projects_schema_1.projectSubjects.id, subjectId));
+        await this.audit(actor.sub, 'SUBJECT_DELETED', 'subject', subjectId);
+        return { message: 'Sujet supprimé' };
     }
     async findPendingSubjects(actor) {
         if (actor.role !== 'RESPONSIBLE') {

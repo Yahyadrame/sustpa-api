@@ -112,9 +112,15 @@ export class ProjectsService {
     const requiredLevel = PROJECT_TYPE_TO_RESPONSIBLE[projectType];
     if (profile.responsibleLevel !== requiredLevel) {
       throw new ForbiddenException(
-        `Ce sujet (${projectType}) est géré par le responsable niveau ${requiredLevel}`,
+        `Ce projet (${projectType}) est géré par le responsable niveau ${requiredLevel}`,
       );
     }
+  }
+
+  // ✅ NOUVEAU — Helper pour déterminer le type de projet depuis le projet
+  private getProjectType(project: typeof projects.$inferSelect): ProjectType {
+    // Logique basée sur le type stocké
+    return project.type;
   }
 
   private async getResponsibleAllowedTypes(
@@ -128,9 +134,7 @@ export class ProjectsService {
 
     if (!profile?.responsibleLevel) return [];
 
-    return (
-      RESPONSIBLE_TO_TYPES[profile.responsibleLevel as ResponsibleLevel] ?? []
-    );
+    return RESPONSIBLE_TO_TYPES[profile.responsibleLevel] ?? [];
   }
 
   // Helper : année académique courante
@@ -198,6 +202,11 @@ export class ProjectsService {
       }
     } else if (!(SUPERVISOR_ROLES as readonly string[]).includes(actor.role)) {
       throw new ForbiddenException('Rôle insuffisant');
+    } else if (actor.role === 'RESPONSIBLE') {
+      await this.assertResponsibleScope(
+        actor.sub,
+        this.getProjectType(project),
+      );
     }
 
     const [updated] = await this.db
@@ -261,7 +270,7 @@ export class ProjectsService {
         .limit(1);
 
       const levels: StudentLevel[] = profile?.responsibleLevel
-        ? (LEVEL_MAP[profile.responsibleLevel as ResponsibleLevel] ?? [])
+        ? (LEVEL_MAP[profile.responsibleLevel] ?? [])
         : [];
 
       if (levels.length === 0) return [];
@@ -347,6 +356,14 @@ export class ProjectsService {
       .limit(1);
 
     if (!project) throw new NotFoundException('Projet introuvable');
+
+    if (actor.role === 'RESPONSIBLE') {
+      await this.assertResponsibleScope(
+        actor.sub,
+        this.getProjectType(project),
+      );
+    }
+
     if (project.status !== 'PROPOSITION') {
       throw new BadRequestException('Ce projet ne peut plus être examiné');
     }
@@ -454,6 +471,13 @@ export class ProjectsService {
 
     if (!project) throw new NotFoundException('Projet introuvable');
 
+    if (actor.role === 'RESPONSIBLE') {
+      await this.assertResponsibleScope(
+        actor.sub,
+        this.getProjectType(project),
+      );
+    }
+
     // TEACHER et RESPONSIBLE-encadrant uniquement (supervisorId strict)
     if (project.supervisorId !== actor.sub) {
       throw new ForbiddenException("Vous n'êtes pas l'encadrant de ce projet");
@@ -518,6 +542,13 @@ export class ProjectsService {
       .limit(1);
 
     if (!project) throw new NotFoundException('Projet introuvable');
+
+    if (actor.role === 'RESPONSIBLE') {
+      await this.assertResponsibleScope(
+        actor.sub,
+        this.getProjectType(project),
+      );
+    }
 
     // Vérification stricte : l'acteur doit être l'encadrant effectif
     if (project.supervisorId !== actor.sub) {
@@ -668,58 +699,68 @@ export class ProjectsService {
   }
 
   async findAllSubjects(actor: JwtPayload) {
-    if (actor.role === 'STUDENT') {
-      // CORRECTION : enrichir avec les candidatures de l'étudiant pour
-      // permettre l'affichage "Déjà postulé" côté frontend sans re-fetch
-      const subjectList = await this.db
-        .select()
-        .from(projectSubjects)
-        .where(
-          inArray(projectSubjects.validationStatus, ['VALIDATED', 'CLOSED']),
-        )
-        .orderBy(desc(projectSubjects.createdAt));
+    // 1. Récupérer tous les sujets CLÔTURÉS (visibles pour tous)
+    // 2. Ajouter les sujets dont l'utilisateur est l'auteur (même non-clôturés)
 
-      const myApplications = await this.db
-        .select({
-          subjectId: subjectApplications.subjectId,
-          status: subjectApplications.status,
-        })
-        .from(subjectApplications)
-        .where(eq(subjectApplications.studentId, actor.sub));
-
-      const appliedMap = new Map(
-        myApplications.map((a) => [a.subjectId, a.status]),
-      );
-
-      return subjectList.map((s) => ({
-        ...s,
-        myApplicationStatus: appliedMap.get(s.id) ?? null,
-      }));
-    }
-
-    if (actor.role === 'TEACHER') {
-      return this.db
-        .select()
-        .from(projectSubjects)
-        .where(eq(projectSubjects.supervisorId, actor.sub))
-        .orderBy(desc(projectSubjects.createdAt));
-    }
-
-    if (actor.role === 'RESPONSIBLE') {
-      const allowedTypes = await this.getResponsibleAllowedTypes(actor.sub);
-      if (allowedTypes.length === 0) return [];
-
-      return this.db
-        .select()
-        .from(projectSubjects)
-        .where(inArray(projectSubjects.type, allowedTypes))
-        .orderBy(desc(projectSubjects.createdAt));
-    }
-
-    return this.db
+    // Jointure complexe pour récupérer les sujets accessibles
+    const subjects = await this.db
       .select()
       .from(projectSubjects)
       .orderBy(desc(projectSubjects.createdAt));
+
+    // Filtrer côté application pour garantir la logique métier :
+    // - Si CLOSED -> visible pour tous
+    // - Si propriétaire -> visible pour tous les statuts
+    // - Sinon -> filtrer selon les règles précédentes (si nécessaire)
+    return subjects.filter((s) => {
+      // 1. Sujets CLÔTURÉS -> visibles pour tous
+      if (s.validationStatus === 'CLOSED') return true;
+
+      // 2. Sujets de l'utilisateur (auteur) -> visibles quel que soit le statut
+      if (s.proposedByStudentId === actor.sub || s.supervisorId === actor.sub)
+        return true;
+
+      // 3. Sujets REFUSÉS -> visibles UNIQUEMENT par l'auteur (déjà couvert par la règle 2)
+      // Donc, si on arrive ici, on exclut les sujets REJECTED s'ils ne sont pas les nôtres
+      if (s.validationStatus === 'REJECTED') return false;
+
+      // 4. Pour les autres statuts (VALIDATED, etc.), appliquer les règles par rôle
+      if (actor.role === 'STUDENT') return s.validationStatus === 'VALIDATED';
+      if (actor.role === 'TEACHER') return s.supervisorId === actor.sub;
+      if (actor.role === 'RESPONSIBLE') return true; // Raffiner au besoin
+
+      return true;
+    });
+  }
+
+  async deleteSubject(actor: JwtPayload, subjectId: string) {
+    const [subject] = await this.db
+      .select()
+      .from(projectSubjects)
+      .where(eq(projectSubjects.id, subjectId))
+      .limit(1);
+
+    if (!subject) throw new NotFoundException('Sujet introuvable');
+
+    const isOwner =
+      subject.proposedByStudentId === actor.sub ||
+      subject.supervisorId === actor.sub;
+
+    if (!isOwner && actor.role !== 'ADMIN')
+      throw new ForbiddenException('Accès refusé');
+
+    if (subject.validationStatus !== 'REJECTED') {
+      throw new BadRequestException(
+        'Seuls les sujets refusés peuvent être supprimés',
+      );
+    }
+
+    await this.db
+      .delete(projectSubjects)
+      .where(eq(projectSubjects.id, subjectId));
+
+    await this.audit(actor.sub, 'SUBJECT_DELETED', 'subject', subjectId);
+    return { message: 'Sujet supprimé' };
   }
 
   async findPendingSubjects(actor: JwtPayload) {
@@ -777,7 +818,7 @@ export class ProjectsService {
       throw new BadRequestException('Ce sujet a déjà été traité');
     }
 
-    await this.assertResponsibleScope(actor.sub, subject.type as ProjectType);
+    await this.assertResponsibleScope(actor.sub, subject.type);
 
     // ── REFUS ────────────────────────────────────────────────────────────────
     if (payload.action === 'REJECT') {

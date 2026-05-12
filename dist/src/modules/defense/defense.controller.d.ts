@@ -15,6 +15,16 @@ export declare class DefenseController {
         minutesUrl: string | null;
     }>;
     findAll(user: JwtPayload): Promise<{
+        project: {
+            id: string;
+            title: string;
+            type: "PFE" | "MEMOIRE" | "THESE";
+        } | null;
+        jury: {
+            id: string;
+            teacherId: string;
+            juryRole: "PRESIDENT" | "RAPPORTEUR" | "EXAMINATEUR" | "ENCADRANT";
+        }[];
         id: string;
         projectId: string;
         room: string | null;
@@ -51,6 +61,18 @@ export declare class DefenseController {
             createdAt: Date;
             updatedAt: Date;
         };
+        canManagePV: boolean;
+        id: string;
+        projectId: string;
+        room: string | null;
+        scheduledAt: Date | null;
+        finalGrade: number | null;
+        remarks: string | null;
+        minutesUrl: string | null;
+        createdAt: Date;
+        updatedAt: Date;
+    }>;
+    updateDefense(user: JwtPayload, id: string, body: unknown): Promise<{
         id: string;
         projectId: string;
         room: string | null;

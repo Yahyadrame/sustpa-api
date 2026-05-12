@@ -25,6 +25,7 @@ let RolesGuard = class RolesGuard {
         const request = context.switchToHttp().getRequest();
         const { user } = request;
         if (!user || !requiredRoles.includes(user.role)) {
+            console.warn(`[RolesGuard] Forbidden: User role '${user?.role}' does not match required roles: [${requiredRoles.join(', ')}]`);
             throw new common_1.ForbiddenException(`Accès refusé — rôle requis : ${requiredRoles.join(' | ')}`);
         }
         return true;

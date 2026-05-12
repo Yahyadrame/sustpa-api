@@ -10,6 +10,8 @@ exports.DefenseModule = void 0;
 const common_1 = require("@nestjs/common");
 const defense_controller_1 = require("./defense.controller");
 const defense_service_1 = require("./defense.service");
+const defense_minutes_controller_1 = require("./defense-minutes.controller");
+const defense_minutes_service_1 = require("./defense-minutes.service");
 const notifications_module_1 = require("../notifications/notifications.module");
 let DefenseModule = class DefenseModule {
 };
@@ -17,9 +19,9 @@ exports.DefenseModule = DefenseModule;
 exports.DefenseModule = DefenseModule = __decorate([
     (0, common_1.Module)({
         imports: [notifications_module_1.NotificationsModule],
-        controllers: [defense_controller_1.DefenseController],
-        providers: [defense_service_1.DefenseService],
-        exports: [defense_service_1.DefenseService],
+        controllers: [defense_controller_1.DefenseController, defense_minutes_controller_1.DefenseMinutesController],
+        providers: [defense_service_1.DefenseService, defense_minutes_service_1.DefenseMinutesService],
+        exports: [defense_service_1.DefenseService, defense_minutes_service_1.DefenseMinutesService],
     })
 ], DefenseModule);
 //# sourceMappingURL=defense.module.js.map

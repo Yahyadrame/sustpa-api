@@ -19,12 +19,16 @@ import {
   type CreateDefenseDto,
 } from './dto/create-defense.dto';
 import {
+  UpdateDefenseSchema,
+  type UpdateDefenseDto,
+} from './dto/update-defense.dto';
+import {
   GradeDefenseSchema,
   type GradeDefenseDto,
 } from './dto/grade-defense.dto';
 import { AssignJurySchema, type AssignJuryDto } from './dto/assign-jury.dto';
 
-@Controller('defenses')
+@Controller('defense')
 export class DefenseController {
   constructor(private readonly defenseService: DefenseService) {}
 
@@ -41,13 +45,6 @@ export class DefenseController {
     return this.defenseService.findAllDefenses(user);
   }
 
-  /*
-    CORRECTION : ParseUUIDPipe sur @Param('id') — NestJS rejette
-    immédiatement tout id qui n'est pas un UUID valide (y compris la
-    chaîne "undefined") avec un 400 Bad Request, avant même d'atteindre
-    le service et la requête Drizzle. Cela empêche le crash PostgreSQL
-    "invalid input syntax for type uuid: undefined".
-  */
   @Get(':id')
   findOne(
     @CurrentUser() user: JwtPayload,
@@ -57,7 +54,18 @@ export class DefenseController {
     return this.defenseService.findDefenseById(user, id);
   }
 
-  @Patch(':id/assign-jury')
+  @Patch(':id')
+  @Roles('RESPONSIBLE', 'ADMIN')
+  updateDefense(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    const dto: UpdateDefenseDto = UpdateDefenseSchema.parse(body);
+    return this.defenseService.updateDefense(user, id, dto);
+  }
+
+  @Patch(':id/jury')
   @Roles('RESPONSIBLE', 'ADMIN')
   assignJury(
     @CurrentUser() user: JwtPayload,
@@ -70,7 +78,7 @@ export class DefenseController {
   }
 
   @Patch(':id/grade')
-  @Roles('JURY_MEMBER', 'RESPONSIBLE', 'ADMIN')
+  @Roles('TEACHER', 'JURY_MEMBER', 'ADMIN')
   gradeDefense(
     @CurrentUser() user: JwtPayload,
 

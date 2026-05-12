@@ -1,8 +1,42 @@
+import { StreamableFile } from '@nestjs/common';
 import { ReportingService } from './reporting.service';
+import { PVGeneratorService } from './pv-generator.service';
+import { PDFGeneratorService } from './pdf-generator.service';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
+import type { GeneratePvDto } from './dto/generate-pv.dto';
 export declare class ReportingController {
     private readonly reportingService;
-    constructor(reportingService: ReportingService);
+    private readonly pvGeneratorService;
+    private readonly pdfGeneratorService;
+    constructor(reportingService: ReportingService, pvGeneratorService: PVGeneratorService, pdfGeneratorService: PDFGeneratorService);
+    generateDynamicPV(defenseId: string, dto: GeneratePvDto, res: any): Promise<StreamableFile>;
+    getPVData(defenseId: string): Promise<{
+        institution: {
+            name: string;
+            department: string;
+        };
+        student: {
+            fullName: string;
+            matricule: string;
+            specialization: string;
+        };
+        project: {
+            title: string;
+            supervisor: string;
+        };
+        defense: {
+            date: Date | null;
+            room: string | null;
+            grade: number | null;
+            mention: string;
+        };
+        jury: {
+            president: string;
+            rapporteurs: string[];
+            examinateurs: string[];
+            encadrant: string;
+        };
+    }>;
     getGlobalStats(user: JwtPayload): Promise<{
         overview: {
             totalProjects: number;

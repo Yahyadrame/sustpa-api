@@ -42,4 +42,4 @@ ENV PORT=3002
 EXPOSE 3002
 
 # distroless utilise node comme entrypoint
-CMD ["dist/main.js"]
+CMD ["dist/src/main.js"]

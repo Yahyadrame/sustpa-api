@@ -21,8 +21,8 @@ export const AssignJurySchema = z.object({
     .array(AssignJuryMemberSchema)
     .min(1, 'Au moins 1 membre de jury requis')
     .max(
-      5,
-      "Maximum 5 membres explicites (l'encadrant est ajouté automatiquement)",
+      8,
+      "Maximum 8 membres explicites (l'encadrant est ajouté automatiquement)",
     ),
 });
 

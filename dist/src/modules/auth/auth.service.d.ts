@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { MailerService } from '@nestjs-modules/mailer';
+import { MailNotificationService } from '../../mail/mail-notification.service';
 import * as schema from '../../database/schemas/index';
 import type { LoginDto } from './dto/login.dto';
 import type { ForgotPasswordDto, ResetPasswordDto } from './dto/reset-password.dto';
@@ -12,7 +12,11 @@ export declare class AuthService {
     private readonly jwt;
     private readonly config;
     private readonly mailer;
-    constructor(db: NodePgDatabase<typeof schema>, jwt: JwtService, config: ConfigService, mailer: MailerService);
+    constructor(db: NodePgDatabase<typeof schema>, jwt: JwtService, config: ConfigService, mailer: MailNotificationService);
+    getUserProfile(userId: string): Promise<{
+        email: string;
+        firstName: string;
+    }>;
     login(dto: LoginDto): Promise<AuthResponse>;
     sendOtpCode(userId: string, email: string, firstName: string): Promise<{
         message: string;

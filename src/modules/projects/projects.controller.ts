@@ -6,6 +6,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Delete,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -111,6 +112,15 @@ export class ProjectsController {
     return this.projectsService.findSubjectById(id);
   }
 
+  @Delete('subjects/:id')
+  @Roles('TEACHER', 'RESPONSIBLE', 'STUDENT')
+  deleteSubject(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.projectsService.deleteSubject(user, id);
+  }
+
   @Patch('subjects/:id/validate')
   @Roles('RESPONSIBLE')
   validateSubject(
@@ -118,7 +128,7 @@ export class ProjectsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
   ) {
-    const payload = ValidateSubjectSchema.parse(body) as ValidateSubjectPayload;
+    const payload = ValidateSubjectSchema.parse(body);
     return this.projectsService.validateSubject(user, id, payload);
   }
 

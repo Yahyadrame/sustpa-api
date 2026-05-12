@@ -63,6 +63,9 @@ let ProjectsController = class ProjectsController {
     findSubject(id) {
         return this.projectsService.findSubjectById(id);
     }
+    deleteSubject(user, id) {
+        return this.projectsService.deleteSubject(user, id);
+    }
     validateSubject(user, id, body) {
         const payload = ValidateSubjectSchema.parse(body);
         return this.projectsService.validateSubject(user, id, payload);
@@ -162,6 +165,15 @@ __decorate([
     __metadata("design:paramtypes", [String]),
     __metadata("design:returntype", void 0)
 ], ProjectsController.prototype, "findSubject", null);
+__decorate([
+    (0, common_1.Delete)('subjects/:id'),
+    (0, roles_decorator_1.Roles)('TEACHER', 'RESPONSIBLE', 'STUDENT'),
+    __param(0, (0, current_user_decorator_1.CurrentUser)()),
+    __param(1, (0, common_1.Param)('id', common_1.ParseUUIDPipe)),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], ProjectsController.prototype, "deleteSubject", null);
 __decorate([
     (0, common_1.Patch)('subjects/:id/validate'),
     (0, roles_decorator_1.Roles)('RESPONSIBLE'),
